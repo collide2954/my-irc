@@ -1,0 +1,559 @@
+package app.myirc.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.myirc.IrcRepo
+import app.myirc.irc.BufferKind
+import app.myirc.irc.BufferState
+import app.myirc.irc.ChatMessage
+import app.myirc.irc.MsgType
+import app.myirc.irc.NetworkState
+import app.myirc.irc.Status
+import app.myirc.irc.isChat
+import app.myirc.irc.nickColor
+import app.myirc.irc.renderIrcText
+import app.myirc.irc.stripFormatting
+import kotlinx.coroutines.launch
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+@Composable
+fun ChatPane(repo: IrcRepo, nav: (String) -> Unit, openDrawer: (() -> Unit)?) {
+    val buffer = repo.activeBuffer()
+    if (buffer == null) {
+        Welcome(repo, nav, openDrawer)
+        return
+    }
+    key(buffer.key) { ChatScreen(repo, buffer, nav, openDrawer) }
+}
+
+@Composable
+private fun Welcome(repo: IrcRepo, nav: (String) -> Unit, openDrawer: (() -> Unit)?) {
+    Column(
+        Modifier.fillMaxSize().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            Modifier.size(88.dp).clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) { Text("#", fontSize = 44.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer) }
+        Spacer(Modifier.height(20.dp))
+        Text("Welcome to MyIRC", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "Add a network to start chatting. Pick a popular one or enter your own server.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium,
+        )
+        Spacer(Modifier.height(24.dp))
+        app.myirc.data.Presets.take(3).forEachIndexed { i, p ->
+            FilledTonalButton(onClick = { nav("edit:new:$i") }, Modifier.fillMaxWidth(0.8f)) { Text(p.name) }
+            Spacer(Modifier.height(8.dp))
+        }
+        Button(onClick = { nav("edit:new") }, Modifier.fillMaxWidth(0.8f)) {
+            Icon(Icons.Default.Add, null); Spacer(Modifier.width(8.dp)); Text("Custom server")
+        }
+        if (openDrawer != null) TextButton(onClick = openDrawer) { Text("Open menu") }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit, openDrawer: (() -> Unit)?) {
+    val net = buffer.net
+    var menu by remember { mutableStateOf(false) }
+    var showMembers by remember { mutableStateOf(false) }
+    var showTopic by remember { mutableStateOf(false) }
+    var nickMenu by remember { mutableStateOf<String?>(null) }
+    var input by remember { mutableStateOf(TextFieldValue(repo.drafts[buffer.key] ?: "")) }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+    // Opening a buffer marks it read; keep it read while it is visible.
+    LaunchedEffect(buffer.messages.size) { if (repo.foreground) buffer.clearUnread() }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets(0),
+        topBar = {
+            TopAppBar(
+                scrollBehavior = scrollBehavior,
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+                navigationIcon = {
+                    if (openDrawer != null) IconButton(onClick = openDrawer) { Icon(Icons.Default.Menu, "Menu") }
+                },
+                title = {
+                    Column(Modifier.clickable(enabled = buffer.topic.isNotBlank()) { showTopic = true }) {
+                        Text(
+                            if (buffer.kind == BufferKind.SERVER) net.displayName else buffer.name,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        val sub = when {
+                            buffer.kind == BufferKind.CHANNEL && buffer.topic.isNotBlank() -> stripFormatting(buffer.topic)
+                            buffer.kind == BufferKind.CHANNEL -> "${buffer.members.size} users"
+                            buffer.kind == BufferKind.SERVER -> net.statusText.ifBlank { net.config.host }
+                            else -> net.displayName
+                        }
+                        Text(sub, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                },
+                actions = {
+                    if (buffer.kind == BufferKind.CHANNEL) {
+                        IconButton(onClick = { showMembers = true }) { Icon(Icons.Default.People, "Members") }
+                    }
+                    Box {
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
+                        DropdownMenu(menu, { menu = false }) {
+                            if (buffer.kind == BufferKind.CHANNEL && buffer.joined) {
+                                DropdownMenuItem(text = { Text("Leave channel") }, onClick = { menu = false; net.runCommand(buffer, "part", false) })
+                            }
+                            if (buffer.kind == BufferKind.CHANNEL && !buffer.joined && net.status == Status.CONNECTED) {
+                                DropdownMenuItem(text = { Text("Rejoin") }, onClick = { menu = false; net.runCommand(buffer, "join ${buffer.name}", false) })
+                            }
+                            if (buffer.kind == BufferKind.QUERY) {
+                                DropdownMenuItem(text = { Text("Whois") }, onClick = { menu = false; net.runCommand(buffer, "whois ${buffer.name}", false) })
+                            }
+                            DropdownMenuItem(text = { Text("Clear messages") }, onClick = { menu = false; buffer.messages.clear() })
+                            if (buffer.kind != BufferKind.SERVER) {
+                                DropdownMenuItem(text = { Text("Close") }, onClick = { menu = false; net.closeBuffer(buffer) })
+                            }
+                            DropdownMenuItem(text = { Text("Browse channels") }, onClick = {
+                                menu = false; net.runCommand(net.server, "list", true); nav("list:${net.config.id}")
+                            })
+                        }
+                    }
+                },
+            )
+        },
+    ) { pad ->
+        Column(Modifier.fillMaxSize().padding(pad).navigationBarsPadding().imePadding()) {
+            ConnectionBanner(net)
+            Box(Modifier.weight(1f)) {
+                MessageList(repo, buffer) { nickMenu = it }
+            }
+            InputBar(repo, buffer, input) { input = it; repo.drafts[buffer.key] = it.text }
+        }
+    }
+
+    if (showMembers) MembersSheet(buffer, onDismiss = { showMembers = false }, onNick = { showMembers = false; nickMenu = it })
+    nickMenu?.let { n ->
+        NickSheet(
+            nick = n, buffer = buffer, onDismiss = { nickMenu = null },
+            onMention = {
+                val t = input.text
+                val nt = if (t.isBlank()) "$n: " else t.trimEnd() + " $n "
+                input = TextFieldValue(nt, androidx.compose.ui.text.TextRange(nt.length)); repo.drafts[buffer.key] = nt
+            },
+        )
+    }
+    if (showTopic) {
+        AlertDialog(
+            onDismissRequest = { showTopic = false },
+            title = { Text(buffer.name) },
+            text = { Text(renderIrcText(buffer.topic, MaterialTheme.colorScheme.primary, null)) },
+            confirmButton = { TextButton(onClick = { showTopic = false }) { Text("Close") } },
+        )
+    }
+}
+
+@Composable
+private fun ConnectionBanner(net: NetworkState) {
+    AnimatedVisibility(
+        visible = net.status != Status.CONNECTED,
+        enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically(),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.tertiaryContainer)
+                .clickable(enabled = net.status == Status.DISCONNECTED || net.status == Status.WAITING) {
+                    if (net.status == Status.DISCONNECTED) net.connect() else net.retryNow()
+                }
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (net.status == Status.CONNECTING || net.status == Status.REGISTERING) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onTertiaryContainer)
+                Spacer(Modifier.width(10.dp))
+            }
+            Text(
+                when (net.status) {
+                    Status.DISCONNECTED -> "Disconnected — tap to connect"
+                    Status.WAITING -> "${net.statusText} — tap to retry now"
+                    else -> net.statusText
+                },
+                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MessageList(repo: IrcRepo, buffer: BufferState, onNick: (String) -> Unit) {
+    val msgs = buffer.messages
+    val state = rememberLazyListState()
+    val zone = remember { ZoneId.systemDefault() }
+    val s = repo.settings
+    val timeFmt = remember(s.use24h) {
+        DateTimeFormatter.ofPattern(if (s.use24h) "HH:mm" else "h:mm a").withZone(zone)
+    }
+    val scope = rememberCoroutineScope()
+    val showJump by remember { derivedStateOf { state.firstVisibleItemIndex > 3 } }
+
+    // Stick to the newest message unless the user scrolled up to read history.
+    LaunchedEffect(msgs.lastOrNull()?.id) {
+        if (state.firstVisibleItemIndex <= 1) state.scrollToItem(0)
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        if (msgs.isEmpty()) {
+            Text(
+                if (buffer.kind == BufferKind.CHANNEL) "No messages yet — say hi 👋" else "Nothing here yet",
+                Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        LazyColumn(
+            state = state, reverseLayout = true, modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(vertical = 8.dp),
+        ) {
+            items(count = msgs.size, key = { msgs[msgs.size - 1 - it].id }) { idx ->
+                val i = msgs.size - 1 - idx
+                val m = msgs[i]
+                val older = msgs.getOrNull(i - 1)
+                if (older == null || differentDay(older.time, m.time, zone)) {
+                    DayDivider(dayLabel(m.time, System.currentTimeMillis(), zone))
+                }
+                MessageRow(m, grouped = groupsWithPrevious(older, m, zone), time = timeFmt.format(Instant.ofEpochMilli(m.time)), s = s, onNick = onNick)
+            }
+        }
+        if (showJump) {
+            SmallFloatingActionButton(
+                onClick = { scope.launch { state.animateScrollToItem(0) } },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(14.dp),
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            ) { Icon(Icons.Default.KeyboardArrowDown, "Jump to latest") }
+        }
+    }
+}
+
+@Composable
+private fun DayDivider(label: String) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+        Text(
+            label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.clip(RoundedCornerShape(50)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                .padding(horizontal = 12.dp, vertical = 4.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun MessageRow(m: ChatMessage, grouped: Boolean, time: String, s: app.myirc.data.AppSettings, onNick: (String) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val dark = isDark()
+    val clip = LocalClipboardManager.current
+    val fontSize = (15f * s.fontScale).sp
+    val family = if (s.monospace) FontFamily.Monospace else FontFamily.Default
+    val base = TextStyle(fontSize = fontSize, lineHeight = fontSize * 1.35f, fontFamily = family, color = cs.onSurface)
+    val link = cs.primary
+
+    when {
+        m.type.isChat -> {
+            val sender = m.sender ?: ""
+            val nickCol = if (s.nickColors) nickColor(sender, dark) else cs.primary
+            val body = remember(m.id, link, m.mention) {
+                renderIrcText(
+                    m.text, link, null,
+                )
+            }
+            val bg = if (m.mention) cs.tertiaryContainer.copy(alpha = if (dark) 0.35f else 0.6f) else Color.Transparent
+            val rowMod = Modifier.fillMaxWidth().background(bg)
+                .combinedClickable(onClick = {}, onLongClick = { clip.setText(AnnotatedString(stripFormatting(m.text))) })
+            if (s.cozyLayout) {
+                Row(rowMod.padding(horizontal = 12.dp, vertical = if (grouped) 1.dp else 5.dp)) {
+                    if (grouped) Spacer(Modifier.width(48.dp)) else {
+                        Avatar(sender, 36.dp, Modifier.clickable { onNick(sender) })
+                        Spacer(Modifier.width(12.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        if (!grouped) {
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(sender, color = nickCol, fontWeight = FontWeight.Bold, fontSize = fontSize,
+                                    modifier = Modifier.clickable { onNick(sender) })
+                                Spacer(Modifier.width(8.dp))
+                                Text(time, style = MaterialTheme.typography.labelSmall, color = cs.outline)
+                            }
+                        }
+                        when (m.type) {
+                            MsgType.ACTION -> Text(
+                                buildAnnotatedString { append("* $sender "); append(body) },
+                                style = base.copy(fontStyle = FontStyle.Italic),
+                            )
+                            MsgType.NOTICE -> Text(body, style = base.copy(color = cs.secondary))
+                            else -> Text(body, style = base)
+                        }
+                    }
+                }
+            } else {
+                val line = remember(m.id, nickCol, time) {
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = cs.outline, fontSize = fontSize * 0.8f)) { append("$time ") }
+                        val label = when (m.type) { MsgType.ACTION -> "* $sender"; MsgType.NOTICE -> "-$sender-"; else -> "<$sender>" }
+                        withLink(LinkAnnotation.Clickable("nick", linkInteractionListener = { onNick(sender) })) {
+                            withStyle(SpanStyle(color = nickCol, fontWeight = FontWeight.Bold)) { append(label) }
+                        }
+                        append(' ')
+                        append(body)
+                    }
+                }
+                Text(line, rowMod.padding(horizontal = 12.dp, vertical = 2.dp), style = base)
+            }
+        }
+        else -> {
+            val (glyph, col) = when (m.type) {
+                MsgType.JOIN -> "→" to Color(0xFF34D399)
+                MsgType.PART, MsgType.QUIT, MsgType.KICK -> "←" to Color(0xFFF87171)
+                MsgType.NICK -> "⇄" to cs.secondary
+                MsgType.MODE -> "✱" to cs.tertiary
+                MsgType.TOPIC -> "✎" to cs.primary
+                MsgType.ERROR -> "!" to cs.error
+                else -> "•" to cs.outline
+            }
+            if (m.type.isEventNoise && !s.showJoinPart) return
+            val start = if (s.cozyLayout) 12.dp + 48.dp - 20.dp else 12.dp
+            Row(Modifier.fillMaxWidth().padding(start = start, end = 12.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.Top) {
+                Text(glyph, color = col, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(20.dp))
+                Text(
+                    remember(m.id) { renderIrcText(m.text, link, null) },
+                    style = TextStyle(
+                        fontSize = fontSize * 0.86f, fontFamily = family,
+                        color = if (m.type == MsgType.ERROR) cs.error else cs.onSurfaceVariant,
+                        fontStyle = if (m.type == MsgType.INFO) FontStyle.Italic else FontStyle.Normal,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                if (!s.cozyLayout) Text(time, style = MaterialTheme.typography.labelSmall, color = cs.outline)
+            }
+        }
+    }
+}
+
+private val MsgType.isEventNoise get() = this == MsgType.JOIN || this == MsgType.PART || this == MsgType.QUIT || this == MsgType.NICK
+
+@Composable
+private fun InputBar(repo: IrcRepo, buffer: BufferState, value: TextFieldValue, onChange: (TextFieldValue) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val recent by remember(buffer) {
+        derivedStateOf { buffer.messages.takeLast(60).filter { it.type.isChat }.mapNotNull { it.sender }.reversed().distinct() }
+    }
+    val suggestions = remember(value.text, buffer.members.size, recent) {
+        if (buffer.kind == BufferKind.CHANNEL) nickSuggestions(value.text, buffer.members.values.map { it.nick }, recent)
+        else if (buffer.kind == BufferKind.QUERY) nickSuggestions(value.text, listOf(buffer.name), recent)
+        else emptyList()
+    }
+    val cmds = remember(value.text) { commandSuggestions(value.text) }
+
+    fun send() {
+        val t = value.text
+        if (t.isBlank()) return
+        onChange(TextFieldValue(""))
+        buffer.net.sendInput(buffer, t)
+    }
+
+    Column(Modifier.background(cs.surfaceContainer)) {
+        val chips = if (cmds.isNotEmpty()) cmds.map { "/$it" to { applyCommand(it) } } else suggestions.map { it to { applyNick(value.text, it) } }
+        AnimatedVisibility(visible = chips.isNotEmpty()) {
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(chips) { (label, apply) ->
+                    AssistChip(onClick = { val t = apply(); onChange(TextFieldValue(t, androidx.compose.ui.text.TextRange(t.length))) }, label = { Text(label) })
+                }
+            }
+        }
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.Bottom) {
+            TextField(
+                value = value, onValueChange = onChange,
+                modifier = Modifier.weight(1f),
+                placeholder = {
+                    Text(
+                        when (buffer.kind) {
+                            BufferKind.SERVER -> "Type a /command"
+                            BufferKind.CHANNEL -> "Message ${buffer.name}"
+                            BufferKind.QUERY -> "Message ${buffer.name}"
+                        }
+                    )
+                },
+                maxLines = 5,
+                shape = RoundedCornerShape(26.dp),
+                colors = TextFieldDefaults.colors(
+                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                    disabledIndicatorColor = Color.Transparent,
+                    focusedContainerColor = cs.surfaceContainerHighest, unfocusedContainerColor = cs.surfaceContainerHighest,
+                ),
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { send() }),
+            )
+            Spacer(Modifier.width(8.dp))
+            FilledIconButton(onClick = { send() }, enabled = value.text.isNotBlank(), modifier = Modifier.size(52.dp)) {
+                Icon(Icons.AutoMirrored.Filled.Send, "Send")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MembersSheet(buffer: BufferState, onDismiss: () -> Unit, onNick: (String) -> Unit) {
+    var q by remember { mutableStateOf("") }
+    val groups = remember(buffer.members.size, q, buffer.members.toMap()) {
+        groupMembers(buffer.members.values, buffer.net.knownPrefixChars, q)
+    }
+    val dark = isDark()
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            Text("${buffer.members.size} members in ${buffer.name}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(q, { q = it }, singleLine = true, placeholder = { Text("Search") },
+                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp))
+            LazyColumn(Modifier.height(420.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                for ((p, list) in groups) {
+                    item(key = "g$p") {
+                        Text(
+                            when (p) { "~" -> "Owners"; "&" -> "Admins"; "@" -> "Operators"; "%" -> "Half-ops"; "+" -> "Voiced"; "" -> "Members"; else -> p } + " · ${list.size}",
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 14.dp, bottom = 4.dp),
+                        )
+                    }
+                    items(list, key = { it.nick }) { m ->
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { onNick(m.nick) }.padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Avatar(m.nick, 34.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Text(m.nick, color = nickColor(m.nick, dark), fontWeight = FontWeight.Medium)
+                            if (m.prefixes.isNotEmpty()) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(m.prefixes, color = MaterialTheme.colorScheme.outline, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NickSheet(nick: String, buffer: BufferState, onDismiss: () -> Unit, onMention: () -> Unit) {
+    val net = buffer.net
+    val clip = LocalClipboardManager.current
+    val isMe = nick.equals(net.nick, true)
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+            Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Avatar(nick, 44.dp); Spacer(Modifier.width(14.dp))
+                Text(nick, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+            @Composable fun Action(label: String, run: () -> Unit) {
+                Text(label, Modifier.fillMaxWidth().clickable { run(); onDismiss() }.padding(horizontal = 20.dp, vertical = 14.dp),
+                    style = MaterialTheme.typography.bodyLarge)
+            }
+            Action("Mention in message") { onMention() }
+            if (!isMe) Action("Send private message") { net.runCommand(buffer, "query $nick", false) }
+            Action("Whois") { net.runCommand(buffer, "whois $nick", false) }
+            Action("Copy nickname") { clip.setText(AnnotatedString(nick)) }
+            if (buffer.kind == BufferKind.CHANNEL && !isMe) {
+                Action("Kick") { net.runCommand(buffer, "kick $nick", false) }
+            }
+        }
+    }
+}

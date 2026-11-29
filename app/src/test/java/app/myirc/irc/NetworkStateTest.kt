@@ -1,0 +1,242 @@
+package app.myirc.irc
+
+import app.myirc.data.AppSettings
+import app.myirc.data.NetworkConfig
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+
+class NetworkStateTest {
+    private lateinit var host: FakeHost
+    private lateinit var net: NetworkState
+    private val sent get() = net.testSent
+
+    @Before fun setUp() {
+        host = FakeHost()
+        net = NetworkState(host, NetworkConfig(id = "n1", name = "T", host = "h", nick = "me", autoJoin = listOf("#auto")))
+        net.feed(":srv 001 me :Welcome")
+        sent.clear()
+    }
+
+    @Test fun welcomeMarksConnectedAndJoinsAutoChannels() {
+        val n = NetworkState(host, NetworkConfig(id = "n2", nick = "me", autoJoin = listOf("#a", "#b")))
+        n.feed(":srv 001 me :Welcome")
+        assertEquals(Status.CONNECTED, n.status)
+        assertTrue(n.testSent.contains("JOIN #a,#b"))
+    }
+
+    @Test fun channelMessageGoesToChannelBufferWithSender() {
+        net.feed(":bob!u@h JOIN #x")   // someone else joining unknown channel creates buffer
+        net.feed(":bob!u@h PRIVMSG #x :hi there")
+        val b = net.findBuffer("#x")!!
+        assertEquals("hi there", b.messages.last().text)
+        assertEquals("bob", b.messages.last().sender)
+        assertEquals(1, b.unread)
+    }
+
+    @Test fun mentionIncrementsMentionsAndNotifies() {
+        net.feed(":bob!u@h PRIVMSG #x :hey me, look")
+        val b = net.findBuffer("#x")!!
+        assertEquals(1, b.mentions)
+        assertEquals(1, host.notified.size)
+    }
+
+    @Test fun privateMessageCreatesQueryAndNotifies() {
+        net.feed(":bob!u@h PRIVMSG me :psst")
+        val b = net.findBuffer("bob")!!
+        assertEquals(BufferKind.QUERY, b.kind)
+        assertEquals(1, host.notified.size)
+    }
+
+    @Test fun viewingBufferDoesNotCountUnread() {
+        net.feed(":bob!u@h PRIVMSG #x :one")
+        host.activeKey = net.findBuffer("#x")!!.key; host.foreground = true
+        net.feed(":bob!u@h PRIVMSG #x :two")
+        assertEquals(1, net.findBuffer("#x")!!.unread)
+    }
+
+    @Test fun actionCtcpBecomesActionMessage() {
+        net.feed(":bob!u@h PRIVMSG #x :\u0001ACTION waves\u0001")
+        assertEquals(MsgType.ACTION, net.findBuffer("#x")!!.messages.last().type)
+        assertEquals("waves", net.findBuffer("#x")!!.messages.last().text)
+    }
+
+    @Test fun ctcpVersionIsAnswered() {
+        net.feed(":bob!u@h PRIVMSG me :\u0001VERSION\u0001")
+        assertTrue(sent.any { it.startsWith("NOTICE bob :\u0001VERSION") })
+    }
+
+    @Test fun pingGetsPong() {
+        net.feed("PING :abc")
+        assertEquals("PONG :abc", sent.single())
+    }
+
+    @Test fun namesBuildsSortedMembersWithPrefixes() {
+        net.feed(":me!u@h JOIN #x")
+        net.feed(":srv 353 me = #x :@op +voice plain")
+        net.feed(":srv 366 me #x :End")
+        val b = net.findBuffer("#x")!!
+        assertEquals(3, b.members.size)
+        assertEquals("@", b.members["op"]!!.prefixes)
+        assertEquals("+", b.members["voice"]!!.prefixes)
+    }
+
+    @Test fun isupportPrefixIsParsed() {
+        net.feed(":srv 005 me PREFIX=(qaohv)~&@%+ CHANTYPES=# NETWORK=Foo :are supported")
+        net.feed(":me!u@h JOIN #x")
+        net.feed(":srv 353 me = #x :~owner %half")
+        net.feed(":srv 366 me #x :End")
+        assertEquals("~", net.findBuffer("#x")!!.members["owner"]!!.prefixes)
+        assertEquals("Foo", net.networkName)
+    }
+
+    @Test fun modeChangesMemberPrefix() {
+        net.feed(":me!u@h JOIN #x")
+        net.feed(":srv 353 me = #x :bob")
+        net.feed(":srv 366 me #x :End")
+        net.feed(":op!u@h MODE #x +o bob")
+        assertEquals("@", net.findBuffer("#x")!!.members["bob"]!!.prefixes)
+        net.feed(":op!u@h MODE #x -o bob")
+        assertEquals("", net.findBuffer("#x")!!.members["bob"]!!.prefixes)
+    }
+
+    @Test fun modeWithKeyParamDoesNotShiftArguments() {
+        net.feed(":me!u@h JOIN #x")
+        net.feed(":srv 353 me = #x :bob")
+        net.feed(":srv 366 me #x :End")
+        net.feed(":op!u@h MODE #x +ko secret bob")
+        assertEquals("@", net.findBuffer("#x")!!.members["bob"]!!.prefixes)
+    }
+
+    @Test fun partQuitNickUpdateMembers() {
+        net.feed(":me!u@h JOIN #x")
+        net.feed(":a!u@h JOIN #x"); net.feed(":b!u@h JOIN #x")
+        net.feed(":a!u@h PART #x :bye")
+        assertNull(net.findBuffer("#x")!!.members["a"])
+        net.feed(":b!u@h NICK :c")
+        assertNull(net.findBuffer("#x")!!.members["b"]); assertEquals("c", net.findBuffer("#x")!!.members["c"]!!.nick)
+        net.feed(":c!u@h QUIT :gone")
+        assertTrue(net.findBuffer("#x")!!.members.isEmpty())
+    }
+
+    @Test fun selfNickChangeUpdatesNick() {
+        net.feed(":me!u@h NICK :me2")
+        assertEquals("me2", net.nick)
+    }
+
+    @Test fun nickInUseDuringRegistrationTriesAlternative() {
+        val n = NetworkState(host, NetworkConfig(id = "n3", nick = "me", altNick = "me_alt"))
+        n.feed(":srv 433 * me :Nickname is already in use")
+        assertTrue(n.testSent.contains("NICK me_alt"))
+        n.feed(":srv 433 * me_alt :Nickname is already in use")
+        assertTrue(n.testSent.contains("NICK me_alt_"))
+    }
+
+    @Test fun selfJoinAndPartPersistAutoJoin() {
+        net.feed(":me!u@h JOIN #new")
+        assertTrue(host.savedConfigs.last().autoJoin.contains("#new"))
+        net.feed(":me!u@h PART #new")
+        assertFalse(host.savedConfigs.last().autoJoin.contains("#new"))
+    }
+
+    @Test fun topicNumericsAndChanges() {
+        net.feed(":me!u@h JOIN #x")
+        net.feed(":srv 332 me #x :Welcome to x")
+        assertEquals("Welcome to x", net.findBuffer("#x")!!.topic)
+        net.feed(":op!u@h TOPIC #x :new")
+        assertEquals("new", net.findBuffer("#x")!!.topic)
+    }
+
+    @Test fun channelListCollectsAndSorts() {
+        net.feed(":srv 321 me Channel :Users Name")
+        net.feed(":srv 322 me #small 3 :s")
+        net.feed(":srv 322 me #big 300 :b")
+        net.feed(":srv 323 me :End")
+        assertEquals(listOf("#big", "#small"), net.channelList.map { it.name })
+    }
+
+    @Test fun capNegotiationRequestsAndEndsWithSasl() {
+        val n = NetworkState(host, NetworkConfig(id = "n4", nick = "me", saslUser = "u", saslPassword = "p"))
+        n.feed(":srv CAP * LS :multi-prefix sasl server-time unknown-cap")
+        val req = n.testSent.last()
+        assertTrue(req.startsWith("CAP REQ :"))
+        assertEquals(setOf("server-time", "multi-prefix", "sasl"), req.removePrefix("CAP REQ :").split(' ').toSet())
+        n.feed(":srv CAP * ACK :multi-prefix sasl server-time")
+        assertTrue(n.testSent.contains("AUTHENTICATE PLAIN"))
+        n.feed("AUTHENTICATE +")
+        assertTrue(n.testSent.last().startsWith("AUTHENTICATE "))
+        n.feed(":srv 903 me :SASL successful")
+        assertEquals("CAP END", n.testSent.last())
+    }
+
+    @Test fun capWithoutAnythingWantedEnds() {
+        val n = NetworkState(host, NetworkConfig(id = "n5", nick = "me"))
+        n.feed(":srv CAP * LS :foo bar")
+        assertEquals("CAP END", n.testSent.last())
+    }
+
+    // ---- user commands ----
+    @Test fun sayInChannelSendsAndEchoesLocally() {
+        net.feed(":me!u@h JOIN #x")
+        val b = net.findBuffer("#x")!!
+        net.sendInput(b, "hello")
+        assertEquals("PRIVMSG #x :hello", sent.last())
+        assertTrue(b.messages.last().self)
+    }
+
+    @Test fun echoMessageCapSuppressesLocalEcho() {
+        net.feed(":srv CAP * ACK :echo-message")
+        net.feed(":me!u@h JOIN #x")
+        val b = net.findBuffer("#x")!!
+        val before = b.messages.size
+        net.sendInput(b, "hello")
+        assertEquals(before, b.messages.size)
+    }
+
+    @Test fun doubleSlashSendsLiteralSlash() {
+        net.feed(":me!u@h JOIN #x")
+        net.sendInput(net.findBuffer("#x")!!, "//shrug")
+        assertEquals("PRIVMSG #x :/shrug", sent.last())
+    }
+
+    @Test fun commands() {
+        net.feed(":me!u@h JOIN #x")
+        val b = net.findBuffer("#x")!!
+        net.sendInput(b, "/me waves"); assertEquals("PRIVMSG #x :\u0001ACTION waves\u0001", sent.last())
+        net.sendInput(b, "/nick neo"); assertEquals("NICK neo", sent.last())
+        net.sendInput(b, "/join foo"); assertEquals("JOIN #foo", sent.last())
+        net.sendInput(b, "/part"); assertEquals("PART #x", sent.last())
+        net.sendInput(b, "/topic hello there"); assertEquals("TOPIC #x :hello there", sent.last())
+        net.sendInput(b, "/kick bob spam"); assertEquals("KICK #x bob :spam", sent.last())
+        net.sendInput(b, "/op bob"); assertEquals("MODE #x +o bob", sent.last())
+        net.sendInput(b, "/whois bob"); assertEquals("WHOIS bob", sent.last())
+        net.sendInput(b, "/msg bob hi"); assertEquals("PRIVMSG bob :hi", sent.last())
+        assertNotNull(net.findBuffer("bob"))
+        net.sendInput(b, "/away brb"); assertEquals("AWAY :brb", sent.last())
+        net.sendInput(b, "/raw FOO bar"); assertEquals("FOO bar", sent.last())
+    }
+
+    @Test fun unknownCommandShowsError() {
+        val b = net.server
+        net.sendInput(b, "/bogus")
+        assertEquals(MsgType.ERROR, b.messages.last().type)
+    }
+
+    @Test fun crlfInjectionIsStripped() {
+        net.send("PRIVMSG #x :a\r\nQUIT")
+        assertFalse(sent.last().contains('\n')); assertFalse(sent.last().contains('\r'))
+    }
+
+    @Test fun longMessagesAreSplit() {
+        net.feed(":me!u@h JOIN #x")
+        net.sendInput(net.findBuffer("#x")!!, "word ".repeat(200))
+        assertTrue(sent.count { it.startsWith("PRIVMSG #x") } > 1)
+        assertTrue(sent.all { it.toByteArray().size <= 512 })
+    }
+
+    @Test fun kickOfSelfMarksPartedAndRemovesAutoJoin() {
+        net.feed(":me!u@h JOIN #x")
+        net.feed(":op!u@h KICK #x me :bye")
+        assertFalse(net.findBuffer("#x")!!.joined)
+    }
+}
