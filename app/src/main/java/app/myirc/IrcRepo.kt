@@ -14,6 +14,8 @@ import app.myirc.data.AppSettings
 import app.myirc.data.NetworkConfig
 import app.myirc.data.Store
 import app.myirc.irc.BufferState
+import app.myirc.irc.FileHistoryStore
+import app.myirc.irc.HistoryStore
 import app.myirc.irc.IrcHost
 import app.myirc.irc.MentionMatcher
 import app.myirc.irc.NetworkState
@@ -30,6 +32,7 @@ class IrcRepo(private val app: Context) : IrcHost {
     override val scope = CoroutineScope(SupervisorJob() + ui)
     private val store = Store(app)
     val notifier = Notifier(app)
+    override val history: HistoryStore = FileHistoryStore(java.io.File(app.filesDir, "history"))
 
     val networks = mutableStateListOf<NetworkState>()
     override var settings by mutableStateOf(store.loadSettings())
@@ -76,6 +79,7 @@ class IrcRepo(private val app: Context) : IrcHost {
     fun removeNetwork(n: NetworkState) {
         n.disconnect()
         networks.remove(n)
+        history.deleteNetwork(n.config.id)
         if (activeBuffer() == null) activeKey = null
         persist()
         onConnectionsChanged()

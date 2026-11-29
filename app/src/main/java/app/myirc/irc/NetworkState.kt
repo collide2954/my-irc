@@ -71,6 +71,16 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
         "userhost-in-names", "cap-notify", "chghost", "account-notify", "echo-message",
     )
 
+    init {
+        repo.history?.let { h ->
+            for (name in h.buffers(cfg.id)) {
+                val b = getBuffer(name)
+                if (b.kind == BufferKind.CHANNEL) b.joined = false
+                h.load(cfg.id, name, RESTORE_LIMIT).forEach { b.messages.add(it) }
+            }
+        }
+    }
+
     // ------------------------------------------------------------------ lifecycle
 
     fun connect() {
@@ -266,10 +276,16 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
         b
     }
 
+    fun clearBuffer(b: BufferState) {
+        b.messages.clear()
+        repo.history?.delete(config.id, b.name)
+    }
+
     fun closeBuffer(b: BufferState) {
         if (b.kind == BufferKind.SERVER) return
         if (b.kind == BufferKind.CHANNEL && b.joined) send("PART ${b.name}")
         removeAutoJoin(b.name)
+        repo.history?.delete(config.id, b.name)
         buffers.remove(b)
         if (repo.activeKey == b.key) repo.activeKey = server.key
     }
@@ -284,6 +300,7 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
         }
         val msg = ChatMessage(type, sender, text, time, mention, self)
         buf.add(msg)
+        if (buf.kind != BufferKind.SERVER && (type.isChat || type == MsgType.TOPIC)) repo.history?.append(config.id, buf.name, msg)
         if (type.isChat && !self) {
             val viewing = repo.isViewing(buf)
             val dm = buf.kind == BufferKind.QUERY
@@ -648,6 +665,8 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
         config = config.copy(autoJoin = config.autoJoin.filterNot { it.equals(chan, true) }); repo.updateNetwork(config)
     }
 
+    private companion object { const val RESTORE_LIMIT = 150 }
+
     // ------------------------------------------------------------------ user input
 
     fun sendInput(bufferName: String, text: String) {
@@ -760,7 +779,7 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
             "ban" -> { if (need()) chan("")?.let { send("MODE $it +b $rest") } }
             "invite" -> { if (need()) { val c = chan("") ?: return; send("INVITE ${rest.substringBefore(' ')} ${if (rest.contains(' ')) rest.substringAfter(' ') else c}") } }
             "ctcp" -> { if (need()) send("PRIVMSG ${rest.substringBefore(' ')} :\u0001${rest.substringAfter(' ', "").uppercase()}\u0001") }
-            "clear" -> b.messages.clear()
+            "clear" -> clearBuffer(b)
             "quit", "disconnect" -> disconnect(rest.ifBlank { null })
             "reconnect" -> { disconnect(); repo.scope.launch { delay(900); connect() } }
             "raw", "quote" -> { if (need()) send(rest) }

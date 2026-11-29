@@ -12,6 +12,7 @@ class FakeHost : IrcHost {
     override var settings = AppSettings()
     override var activeKey: String? = null
     override var pendingFocus: String? = null
+    override var history: HistoryStore? = null
     var foreground = false
     val notified = ArrayList<Triple<String, String, String>>()
     val savedConfigs = ArrayList<NetworkConfig>()

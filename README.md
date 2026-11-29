@@ -2,11 +2,11 @@
 
 A fast, modern IRC client for Android (Kotlin + Jetpack Compose, Material 3).
 
-**Features:** multiple networks · TLS · IRCv3 (CAP, SASL PLAIN, server-time, multi-prefix, echo-message) · auto-reconnect with backoff · foreground service · mention/PM notifications with inline reply · mIRC colours · link detection · nick & command completion · member list · channel browser · cozy/compact layouts · light/dark/AMOLED/dynamic themes · `irc://` links · tablet split view.
+**Features:** multiple networks · TLS · IRCv3 (CAP, SASL PLAIN, server-time, multi-prefix, echo-message) · auto-reconnect with backoff · persistent scrollback · foreground service · mention/PM notifications with inline reply · mIRC colours · link detection · nick & command completion · member list · channel browser · cozy/compact layouts · light/dark/AMOLED/dynamic themes · `irc://` links · tablet split view.
 
 ## Build
 ```
-./gradlew :app:testDebugUnitTest   # 67 tests: parser, protocol handling, real socket loop vs fake server, UI logic
+./gradlew :app:testDebugUnitTest   # tests: parser, protocol handling, history store, real socket loop vs fake server, UI logic
 ./gradlew :app:assembleDebug       # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :app:assembleRelease     # R8-shrunk, debug-signed
 ```

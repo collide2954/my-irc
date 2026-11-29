@@ -202,7 +202,7 @@ private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit
                             if (buffer.kind == BufferKind.QUERY) {
                                 DropdownMenuItem(text = { Text("Whois") }, onClick = { menu = false; net.runCommand(buffer, "whois ${buffer.name}", false) })
                             }
-                            DropdownMenuItem(text = { Text("Clear messages") }, onClick = { menu = false; buffer.messages.clear() })
+                            DropdownMenuItem(text = { Text("Clear messages") }, onClick = { menu = false; net.clearBuffer(buffer) })
                             if (buffer.kind != BufferKind.SERVER) {
                                 DropdownMenuItem(text = { Text("Close") }, onClick = { menu = false; net.closeBuffer(buffer) })
                             }

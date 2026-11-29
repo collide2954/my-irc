@@ -239,4 +239,51 @@ class NetworkStateTest {
         net.feed(":op!u@h KICK #x me :bye")
         assertFalse(net.findBuffer("#x")!!.joined)
     }
+
+    // ---- persistence ----
+    @get:org.junit.Rule val tmp = org.junit.rules.TemporaryFolder()
+
+    @Test fun messagesArePersistedAndRestoredIntoNewSession() {
+        val store = FileHistoryStore(tmp.root)
+        host.history = store
+        val cfg = NetworkConfig(id = "p1", nick = "me")
+        val a = NetworkState(host, cfg)
+        a.feed(":srv 001 me :Welcome")
+        a.feed(":bob!u@h PRIVMSG #x :first")
+        a.feed(":bob!u@h PRIVMSG bob2 :ignored-other")  // not to me -> still query "bob"
+        a.feed(":carl!u@h PRIVMSG me :dm")
+        val b = NetworkState(host, cfg)
+        assertEquals("first", b.findBuffer("#x")!!.messages.single { it.type == MsgType.MESSAGE }.text)
+        assertEquals(BufferKind.QUERY, b.findBuffer("carl")!!.kind)
+        assertFalse(b.findBuffer("#x")!!.joined)
+        assertEquals(0, b.findBuffer("#x")!!.unread)
+    }
+
+    @Test fun closingBufferDeletesItsHistory() {
+        host.history = FileHistoryStore(tmp.root)
+        val n = NetworkState(host, NetworkConfig(id = "p2", nick = "me"))
+        n.feed(":srv 001 me :Welcome")
+        n.feed(":carl!u@h PRIVMSG me :dm")
+        n.closeBuffer(n.findBuffer("carl")!!)
+        assertNull(NetworkState(host, NetworkConfig(id = "p2", nick = "me")).findBuffer("carl"))
+    }
+
+    @Test fun clearCommandWipesStoredHistory() {
+        host.history = FileHistoryStore(tmp.root)
+        val n = NetworkState(host, NetworkConfig(id = "p3", nick = "me"))
+        n.feed(":srv 001 me :Welcome")
+        n.feed(":carl!u@h PRIVMSG me :dm")
+        n.sendInput(n.findBuffer("carl")!!, "/clear")
+        assertTrue(NetworkState(host, NetworkConfig(id = "p3", nick = "me")).findBuffer("carl")?.messages?.isEmpty() ?: true)
+    }
+
+    @Test fun transientInfoAndErrorsAreNotPersisted() {
+        host.history = FileHistoryStore(tmp.root)
+        val n = NetworkState(host, NetworkConfig(id = "p4", nick = "me"))
+        n.feed(":srv 001 me :Welcome")
+        n.feed(":carl!u@h PRIVMSG me :dm")
+        n.sendInput(n.findBuffer("carl")!!, "/bogus")
+        val again = NetworkState(host, NetworkConfig(id = "p4", nick = "me"))
+        assertTrue(again.findBuffer("carl")!!.messages.none { it.type == MsgType.ERROR })
+    }
 }

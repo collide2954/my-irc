@@ -10,6 +10,7 @@ interface IrcHost {
     /** Dispatcher on which all UI-observed state is mutated. */
     val ui: kotlinx.coroutines.CoroutineDispatcher
     val settings: AppSettings
+    val history: HistoryStore?
     var activeKey: String?
     var pendingFocus: String?
     fun isMention(text: String, nick: String): Boolean
