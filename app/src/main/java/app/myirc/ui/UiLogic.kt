@@ -9,7 +9,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 val Commands = listOf(
-    "join", "part", "close", "msg", "query", "me", "nick", "topic", "whois", "away", "back", "list", "names",
+    "join", "part", "close", "detach", "attach", "msg", "query", "me", "nick", "topic", "whois", "away", "back", "list", "names",
     "mode", "op", "deop", "voice", "devoice", "kick", "ban", "invite", "ctcp", "notice", "clear", "quit",
     "reconnect", "raw", "help",
 )

@@ -286,4 +286,84 @@ class NetworkStateTest {
         val again = NetworkState(host, NetworkConfig(id = "p4", nick = "me"))
         assertTrue(again.findBuffer("carl")!!.messages.none { it.type == MsgType.ERROR })
     }
+
+    // ---- detach ----
+    private fun joined(name: String): BufferState {
+        net.feed(":me!u@h JOIN $name"); return net.findBuffer(name)!!
+    }
+
+    @Test fun detachHidesChannelPersistsAndDoesNotPart() {
+        val b = joined("#x")
+        sent.clear()
+        net.detach(b)
+        assertTrue(b.detached)
+        assertTrue(b.joined)
+        assertTrue(sent.none { it.startsWith("PART") })
+        assertEquals(listOf("#x"), host.savedConfigs.last().detached)
+        net.attach(b)
+        assertFalse(b.detached)
+        assertTrue(host.savedConfigs.last().detached.isEmpty())
+    }
+
+    @Test fun detachedChannelOnlyCountsAndNotifiesMentions() {
+        val b = joined("#x")
+        net.detach(b)
+        net.feed(":bob!u@h PRIVMSG #x :just chatting")
+        assertEquals(0, b.unread); assertTrue(host.notified.isEmpty())
+        net.feed(":bob!u@h PRIVMSG #x :hey me!")
+        assertEquals(1, b.mentions); assertEquals(1, host.notified.size)
+        assertEquals(2, b.messages.count { it.type == MsgType.MESSAGE })  // still logged
+    }
+
+    @Test fun detachedStateSurvivesRestart() {
+        val b = joined("#x"); net.detach(b)
+        val again = NetworkState(host, net.config)
+        assertTrue(again.isDetached("#X"))
+    }
+
+    @Test fun leavingChannelClearsDetached() {
+        val b = joined("#x"); net.detach(b)
+        net.feed(":me!u@h PART #x")
+        assertFalse(net.isDetached("#x"))
+    }
+
+    @Test fun detachAttachCommands() {
+        val b = joined("#x")
+        net.sendInput(b, "/detach"); assertTrue(b.detached)
+        net.sendInput(net.server, "/attach #x"); assertFalse(b.detached)
+        net.sendInput(net.server, "/detach #x"); assertTrue(b.detached)
+    }
+
+    @Test fun cannotDetachQueriesOrServer() {
+        net.feed(":bob!u@h PRIVMSG me :hi")
+        net.detach(net.findBuffer("bob")!!); net.detach(net.server)
+        assertTrue(host.savedConfigs.none { it.detached.isNotEmpty() })
+    }
+
+    // ---- reveal search result ----
+    @Test fun revealFindsLoadedMessage() {
+        val b = joined("#x")
+        net.feed(":bob!u@h PRIVMSG #x :alpha"); net.feed(":bob!u@h PRIVMSG #x :beta")
+        val target = b.messages.first { it.text == "alpha" }
+        val id = net.reveal(b, target)
+        assertEquals(target.id, id)
+    }
+
+    @Test fun revealLoadsOlderHistoryWithoutDuplicates() {
+        val store = FileHistoryStore(tmp.root); host.history = store
+        for (i in 1..400) store.append("r1", "#x", ChatMessage(MsgType.MESSAGE, "bob", "line $i", 1000L + i))
+        val n = NetworkState(host, NetworkConfig(id = "r1", nick = "me"))
+        val b = n.findBuffer("#x")!!
+        assertTrue(b.messages.none { it.text == "line 5" })          // only latest restored
+        val target = store.search("r1", "#x", "line 5", 500).first { it.text == "line 5" }
+        val id = n.reveal(b, target)!!
+        assertEquals("line 5", b.messages.first { it.id == id }.text)
+        assertEquals(400, b.messages.count { it.type == MsgType.MESSAGE })
+        assertEquals((1..400).map { "line $it" }, b.messages.map { it.text })
+    }
+
+    @Test fun revealReturnsNullWhenMissing() {
+        val b = joined("#x")
+        assertNull(net.reveal(b, ChatMessage(MsgType.MESSAGE, "zed", "never said", 5)))
+    }
 }

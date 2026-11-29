@@ -21,6 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tag
@@ -65,6 +67,7 @@ fun statusColor(s: Status): Color = when (s) {
 fun DrawerContent(repo: IrcRepo, nav: (String) -> Unit, close: () -> Unit) {
     var joinFor by remember { mutableStateOf<NetworkState?>(null) }
     var removeFor by remember { mutableStateOf<NetworkState?>(null) }
+    var expanded by remember { mutableStateOf(setOf<String>()) }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
         Row(
@@ -87,8 +90,21 @@ fun DrawerContent(repo: IrcRepo, nav: (String) -> Unit, close: () -> Unit) {
                 item(key = "h-" + net.config.id) {
                     NetworkHeader(net, nav, close, onJoin = { joinFor = net }, onRemove = { removeFor = net }, repo = repo)
                 }
-                items(net.buffers.toList(), key = { it.key }) { b ->
+                val all = net.buffers.toList()
+                items(all.filter { !it.detached }, key = { it.key }) { b ->
                     BufferRow(b, selected = repo.activeKey == b.key) { repo.select(b); close() }
+                }
+                val detached = all.filter { it.detached }
+                if (detached.isNotEmpty()) {
+                    val open = net.config.id in expanded
+                    item(key = "dh-" + net.config.id) {
+                        DetachedHeader(detached.size, detached.sumOf { it.mentions }, open) {
+                            expanded = if (open) expanded - net.config.id else expanded + net.config.id
+                        }
+                    }
+                    if (open) items(detached, key = { it.key }) { b ->
+                        BufferRow(b, selected = repo.activeKey == b.key, indent = true) { repo.select(b); close() }
+                    }
                 }
             }
         }
@@ -170,13 +186,13 @@ private fun NetworkHeader(
 }
 
 @Composable
-private fun BufferRow(b: BufferState, selected: Boolean, onClick: () -> Unit) {
+private fun BufferRow(b: BufferState, selected: Boolean, indent: Boolean = false, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val dim = (b.kind == BufferKind.CHANNEL && !b.joined)
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 1.dp)
+            .padding(start = if (indent) 28.dp else 12.dp, end = 12.dp, top = 1.dp, bottom = 1.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(if (selected) cs.secondaryContainer else Color.Transparent)
             .clickable(onClick = onClick)
@@ -205,7 +221,25 @@ private fun BufferRow(b: BufferState, selected: Boolean, onClick: () -> Unit) {
                 else -> cs.onSurfaceVariant
             },
         )
-        if (b.unread > 0 && !selected) Badge(b.unread, b.mentions > 0)
+        if (b.unread > 0 && !selected) Badge(if (b.detached) b.mentions.coerceAtLeast(1) else b.unread, b.mentions > 0)
+    }
+}
+
+@Composable
+private fun DetachedHeader(count: Int, mentions: Int, open: Boolean, onToggle: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 1.dp).clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onToggle).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null,
+            Modifier.size(20.dp), tint = cs.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(12.dp))
+        Text("Detached · $count", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+        if (mentions > 0) Badge(mentions, true)
     }
 }
 

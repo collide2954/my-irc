@@ -20,6 +20,8 @@ data class NetworkConfig(
     val saslPassword: String = "",
     val nickServPassword: String = "",
     val autoJoin: List<String> = emptyList(),
+    /** Channels that stay joined but are hidden in the Detached section. */
+    val detached: List<String> = emptyList(),
     val onConnect: List<String> = emptyList(),
     val autoConnect: Boolean = true,
 )

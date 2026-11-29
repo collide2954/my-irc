@@ -285,6 +285,7 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
         if (b.kind == BufferKind.SERVER) return
         if (b.kind == BufferKind.CHANNEL && b.joined) send("PART ${b.name}")
         removeAutoJoin(b.name)
+        removeDetached(b.name)
         repo.history?.delete(config.id, b.name)
         buffers.remove(b)
         if (repo.activeKey == b.key) repo.activeKey = server.key
@@ -304,7 +305,8 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
         if (type.isChat && !self) {
             val viewing = repo.isViewing(buf)
             val dm = buf.kind == BufferKind.QUERY
-            if (!viewing && buf.kind != BufferKind.SERVER) {
+            val quiet = buf.detached && !mention   // detached channels only speak up for mentions
+            if (!viewing && buf.kind != BufferKind.SERVER && !quiet) {
                 buf.unread++
                 if (mention || dm) buf.mentions++
             }
@@ -544,6 +546,7 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
             b.joined = false
             b.members.clear()
             removeAutoJoin(b.name)
+            removeDetached(b.name)
             post(b, MsgType.PART, n, "You left ${b.name}$reason", time)
         } else {
             b.members.remove(n.lowercase())
@@ -571,6 +574,7 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
             b.joined = false
             b.members.clear()
             removeAutoJoin(b.name)
+            removeDetached(b.name)
             post(b, MsgType.KICK, m.nick, "You were kicked by ${m.nick}$reason", time)
         } else {
             b.members.remove(victim.lowercase())
@@ -653,6 +657,45 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
         }
     }
 
+    // ------------------------------------------------------------------ detach / reveal
+
+    fun isDetached(name: String) = config.detached.any { it.equals(name, true) }
+
+    /** Hides a joined channel in the Detached section; it stays joined and logged. */
+    fun detach(b: BufferState) {
+        if (b.kind != BufferKind.CHANNEL || isDetached(b.name)) return
+        config = config.copy(detached = config.detached + b.name); repo.updateNetwork(config)
+        if (repo.activeKey == b.key) repo.activeKey = server.key
+    }
+
+    fun attach(b: BufferState) {
+        if (!isDetached(b.name)) return
+        removeDetached(b.name)
+    }
+
+    private fun removeDetached(name: String) {
+        if (!isDetached(name)) return
+        config = config.copy(detached = config.detached.filterNot { it.equals(name, true) }); repo.updateNetwork(config)
+    }
+
+    private fun sameMessage(a: ChatMessage, b: ChatMessage) = a.time == b.time && a.sender == b.sender && a.text == b.text
+
+    /**
+     * Makes sure [target] (e.g. a search hit) is present in [b]'s message list, loading older saved history if needed.
+     * @return the id of the in-memory message, or null if it can't be found.
+     */
+    fun reveal(b: BufferState, target: ChatMessage): Long? {
+        b.messages.firstOrNull { sameMessage(it, target) }?.let { return it.id }
+        val h = repo.history ?: return null
+        val have = b.messages.map { Triple(it.time, it.sender, it.text) }.toHashSet()
+        val firstTime = b.messages.firstOrNull { it.type.isChat || it.type == MsgType.TOPIC }?.time ?: Long.MAX_VALUE
+        val older = h.load(config.id, b.name, Int.MAX_VALUE / 2)
+            .filter { it.time <= firstTime && Triple(it.time, it.sender, it.text) !in have }
+        if (older.isEmpty()) return null
+        b.messages.addAll(0, older)
+        return b.messages.firstOrNull { sameMessage(it, target) }?.id
+    }
+
     // ------------------------------------------------------------------ auto-join persistence
 
     private fun addAutoJoin(chan: String) {
@@ -714,6 +757,11 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
                 send(if (reason.isBlank()) "PART $c" else "PART $c :$reason")
             }
             "close" -> closeBuffer(b)
+            "detach", "attach" -> {
+                val t = (if (rest.isNotEmpty()) findBuffer(rest.substringBefore(' ')) else b)?.takeIf { it.kind == BufferKind.CHANNEL }
+                    ?: run { error(b, "Usage: /$cmd #channel"); return }
+                if (cmd == "detach") detach(t) else attach(t)
+            }
             "msg", "m", "privmsg" -> {
                 if (!need()) return
                 val t = rest.substringBefore(' ')

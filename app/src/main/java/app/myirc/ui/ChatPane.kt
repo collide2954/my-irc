@@ -160,6 +160,7 @@ private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit
     var showTopic by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
+    var jumpTo by remember { mutableStateOf<Long?>(null) }
     var nickMenu by remember { mutableStateOf<String?>(null) }
     var input by remember { mutableStateOf(TextFieldValue(repo.drafts[buffer.key] ?: "")) }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -202,6 +203,10 @@ private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
                         DropdownMenu(menu, { menu = false }) {
+                            if (buffer.kind == BufferKind.CHANNEL) {
+                                if (buffer.detached) DropdownMenuItem(text = { Text("Attach") }, onClick = { menu = false; net.attach(buffer) })
+                                else DropdownMenuItem(text = { Text("Detach") }, onClick = { menu = false; net.detach(buffer) })
+                            }
                             if (buffer.kind == BufferKind.CHANNEL && buffer.joined) {
                                 DropdownMenuItem(text = { Text("Leave channel") }, onClick = { menu = false; net.runCommand(buffer, "part", false) })
                             }
@@ -225,13 +230,16 @@ private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit
         },
     ) { pad ->
         if (searching) {
-            SearchResults(buffer, query, Modifier.fillMaxSize().padding(pad).navigationBarsPadding().imePadding())
+            SearchResults(buffer, query, Modifier.fillMaxSize().padding(pad).navigationBarsPadding().imePadding()) { hit ->
+                jumpTo = net.reveal(buffer, hit)
+                searching = false; query = ""
+            }
             return@Scaffold
         }
         Column(Modifier.fillMaxSize().padding(pad).navigationBarsPadding().imePadding()) {
             ConnectionBanner(net)
             Box(Modifier.weight(1f)) {
-                MessageList(repo, buffer) { nickMenu = it }
+                MessageList(repo, buffer, jumpTo, onJumped = { jumpTo = null }) { nickMenu = it }
             }
             InputBar(repo, buffer, input) { input = it; repo.drafts[buffer.key] = it.text }
         }
@@ -289,7 +297,7 @@ private fun ConnectionBanner(net: NetworkState) {
 }
 
 @Composable
-private fun MessageList(repo: IrcRepo, buffer: BufferState, onNick: (String) -> Unit) {
+private fun MessageList(repo: IrcRepo, buffer: BufferState, jumpTo: Long?, onJumped: () -> Unit, onNick: (String) -> Unit) {
     val msgs = buffer.messages
     val state = rememberLazyListState()
     val zone = remember { ZoneId.systemDefault() }
@@ -298,6 +306,18 @@ private fun MessageList(repo: IrcRepo, buffer: BufferState, onNick: (String) -> 
         DateTimeFormatter.ofPattern(if (s.use24h) "HH:mm" else "h:mm a").withZone(zone)
     }
     val scope = rememberCoroutineScope()
+    var flashId by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(jumpTo) {
+        val id = jumpTo ?: return@LaunchedEffect
+        val i = msgs.indexOfFirst { it.id == id }
+        if (i >= 0) {
+            state.scrollToItem((msgs.size - 1 - i + 2).coerceAtMost(msgs.size - 1))
+            flashId = id
+            onJumped()
+            kotlinx.coroutines.delay(2200)
+            if (flashId == id) flashId = null
+        } else onJumped()
+    }
     val showJump by remember { derivedStateOf { state.firstVisibleItemIndex > 3 } }
 
     // Stick to the newest message unless the user scrolled up to read history.
@@ -323,7 +343,7 @@ private fun MessageList(repo: IrcRepo, buffer: BufferState, onNick: (String) -> 
                 if (older == null || differentDay(older.time, m.time, zone)) {
                     DayDivider(dayLabel(m.time, System.currentTimeMillis(), zone))
                 }
-                MessageRow(m, grouped = groupsWithPrevious(older, m, zone), time = timeFmt.format(Instant.ofEpochMilli(m.time)), s = s, onNick = onNick)
+                MessageRow(m, grouped = groupsWithPrevious(older, m, zone), time = timeFmt.format(Instant.ofEpochMilli(m.time)), s = s, flash = m.id == flashId, onNick = onNick)
             }
         }
         if (showJump) {
@@ -349,7 +369,7 @@ private fun DayDivider(label: String) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageRow(m: ChatMessage, grouped: Boolean, time: String, s: app.myirc.data.AppSettings, onNick: (String) -> Unit) {
+private fun MessageRow(m: ChatMessage, grouped: Boolean, time: String, s: app.myirc.data.AppSettings, flash: Boolean, onNick: (String) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val dark = isDark()
     val clip = LocalClipboardManager.current
@@ -367,7 +387,7 @@ private fun MessageRow(m: ChatMessage, grouped: Boolean, time: String, s: app.my
                     m.text, link, null,
                 )
             }
-            val bg = if (m.mention) cs.tertiaryContainer.copy(alpha = if (dark) 0.35f else 0.6f) else Color.Transparent
+            val bg = if (flash) cs.primaryContainer.copy(alpha = 0.7f) else if (m.mention) cs.tertiaryContainer.copy(alpha = if (dark) 0.35f else 0.6f) else Color.Transparent
             val rowMod = Modifier.fillMaxWidth().background(bg)
                 .combinedClickable(onClick = {}, onLongClick = { clip.setText(AnnotatedString(stripFormatting(m.text))) })
             if (s.cozyLayout) {
@@ -588,7 +608,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit) {
 private fun Modifier.androidx_focus(r: androidx.compose.ui.focus.FocusRequester) = this.focusRequester(r)
 
 @Composable
-private fun SearchResults(buffer: BufferState, query: String, modifier: Modifier) {
+private fun SearchResults(buffer: BufferState, query: String, modifier: Modifier, onPick: (ChatMessage) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val s = buffer.net.repo.settings
     val results by produceState(emptyList<ChatMessage>(), buffer, query) {
@@ -615,7 +635,7 @@ private fun SearchResults(buffer: BufferState, query: String, modifier: Modifier
                                 addStyle(SpanStyle(background = cs.tertiaryContainer, color = cs.onTertiaryContainer, fontWeight = FontWeight.Bold), r.first, r.last + 1)
                         }
                     }
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    Column(Modifier.fillMaxWidth().clickable { onPick(m) }.padding(horizontal = 16.dp, vertical = 8.dp)) {
                         Row {
                             Text(m.sender ?: "", fontWeight = FontWeight.Bold, color = nickColor(m.sender ?: "", isDark()))
                             Spacer(Modifier.width(8.dp))

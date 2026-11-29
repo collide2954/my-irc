@@ -42,6 +42,8 @@ class BufferState(val net: NetworkState, val name: String, val kind: BufferKind)
     var mentions by mutableIntStateOf(0)
     var online by mutableStateOf(true)
 
+    val detached: Boolean get() = kind == BufferKind.CHANNEL && net.isDetached(name)
+
     val title: String get() = if (kind == BufferKind.SERVER) net.displayName else name
 
     fun clearUnread() {
@@ -50,7 +52,7 @@ class BufferState(val net: NetworkState, val name: String, val kind: BufferKind)
 
     fun add(m: ChatMessage) {
         messages.add(m)
-        if (messages.size > MAX_MESSAGES) messages.subList(0, TRIM).clear()
+        if (messages.size > MAX_MESSAGES + TRIM) messages.subList(0, messages.size - MAX_MESSAGES).clear()
     }
 
     companion object {

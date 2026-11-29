@@ -2,7 +2,7 @@
 
 A fast, modern IRC client for Android (Kotlin + Jetpack Compose, Material 3).
 
-**Features:** multiple networks · TLS · IRCv3 (CAP, SASL PLAIN, server-time, multi-prefix, echo-message) · auto-reconnect with backoff · persistent scrollback · foreground service · mention/PM notifications with inline reply · mIRC colours · link detection · nick & command completion · member list · channel browser · cozy/compact layouts · light/dark/AMOLED/dynamic themes · `irc://` links · tablet split view.
+**Features:** multiple networks · TLS · IRCv3 (CAP, SASL PLAIN, server-time, multi-prefix, echo-message) · auto-reconnect with backoff · persistent scrollback · channel detach · search with jump-to-result · foreground service · mention/PM notifications with inline reply · mIRC colours · link detection · nick & command completion · member list · channel browser · cozy/compact layouts · light/dark/AMOLED/dynamic themes · `irc://` links · tablet split view.
 
 ## Build
 ```
