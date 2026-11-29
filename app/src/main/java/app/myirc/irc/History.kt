@@ -14,6 +14,13 @@ interface HistoryStore {
     fun delete(netId: String, buffer: String)
     fun deleteNetwork(netId: String)
 
+    /** Moves a buffer's history to a new name (used when a private-chat partner changes nick). */
+    fun rename(netId: String, old: String, new: String) {
+        val all = load(netId, old, Int.MAX_VALUE / 2)
+        all.forEach { append(netId, new, it) }
+        delete(netId, old)
+    }
+
     /** Searches the full saved history of a buffer, newest first. */
     fun search(netId: String, buffer: String, query: String, limit: Int = 200): List<ChatMessage> =
         searchMessages(load(netId, buffer, Int.MAX_VALUE / 2), query, limit)
@@ -73,6 +80,13 @@ class FileHistoryStore(
     @Synchronized
     override fun delete(netId: String, buffer: String) {
         val f = file(netId, buffer); counts.remove(f); f.delete()
+    }
+
+    @Synchronized
+    override fun rename(netId: String, old: String, new: String) {
+        val from = file(netId, old); val to = file(netId, new)
+        counts.remove(from); counts.remove(to)
+        if (from.exists()) { to.parentFile?.mkdirs(); if (to.exists()) to.delete(); from.renameTo(to) }
     }
 
     @Synchronized

@@ -42,6 +42,10 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
     var networkName by mutableStateOf("")
     var channelList by mutableStateOf<List<ChannelInfo>>(emptyList())
     var listing by mutableStateOf(false)
+    /** Completed WHOIS result for the UI to show; set to null when dismissed. */
+    var whois by mutableStateOf<WhoisInfo?>(null)
+    private val pendingWhois = HashMap<String, WhoisInfo>()
+    private var autoAway = false
     val buffers = mutableStateListOf<BufferState>()
     val server: BufferState = BufferState(this, "*server*", BufferKind.SERVER).also { buffers.add(it) }
 
@@ -227,7 +231,7 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
     }
 
     private fun markAllParted() {
-        away = false
+        away = false; autoAway = false
         for (b in buffers) if (b.kind == BufferKind.CHANNEL) { b.joined = false; b.members.clear() }
         listing = false
     }
@@ -404,20 +408,29 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
             "321" -> { pendingList.clear(); listing = true }
             "322" -> pendingList.add(ChannelInfo(m.param(1), m.param(2).toIntOrNull() ?: 0, stripFormatting(m.last)))
             "323" -> { channelList = pendingList.sortedByDescending { it.users }; pendingList.clear(); listing = false }
-            "301" -> info(activeOrServer(), "${m.param(1)} is away: ${m.last}")
+            "301" -> {
+                val p = pendingWhois[m.param(1).lowercase()]
+                if (p != null) pendingWhois[m.param(1).lowercase()] = p.copy(away = m.last)
+                else info(activeOrServer(), "${m.param(1)} is away: ${m.last}")
+            }
             "305" -> { away = false; info(activeOrServer(), "You are no longer marked as away") }
             "306" -> { away = true; info(activeOrServer(), "You are now marked as away") }
-            "311" -> info(activeOrServer(), "${m.param(1)} is ${m.param(2)}@${m.param(3)} (${stripFormatting(m.last)})")
-            "312" -> info(activeOrServer(), "${m.param(1)} is on server ${m.param(2)} (${m.last})")
-            "313", "320", "671" -> info(activeOrServer(), "${m.param(1)} ${m.last}")
-            "317" -> info(activeOrServer(), "${m.param(1)} has been idle ${formatDuration(m.param(2).toLongOrNull() ?: 0)}")
-            "319" -> info(activeOrServer(), "${m.param(1)} is in: ${m.last}")
-            "330" -> info(activeOrServer(), "${m.param(1)} is logged in as ${m.param(2)}")
-            "318", "315", "369" -> {}
+            "311" -> pendingWhois[m.param(1).lowercase()] =
+                WhoisInfo(m.param(1), user = m.param(2), host = m.param(3), realName = stripFormatting(m.last))
+            "312" -> whoisUpdate(m.param(1)) { it.copy(server = m.param(2), serverInfo = m.last) }
+            "313" -> whoisUpdate(m.param(1)) { it.copy(operator = true) }
+            "317" -> whoisUpdate(m.param(1)) { it.copy(idleSeconds = m.param(2).toLongOrNull(), signon = m.param(3).toLongOrNull()) }
+            "319" -> whoisUpdate(m.param(1)) { it.copy(channels = it.channels + m.last.split(' ').filter { c -> c.isNotEmpty() }) }
+            "330" -> whoisUpdate(m.param(1)) { it.copy(account = m.param(2)) }
+            "671" -> whoisUpdate(m.param(1)) { it.copy(secure = true) }
+            "318" -> pendingWhois.remove(m.param(1).lowercase())?.let { whois = it }
+            "320", "275" -> {}
+            "315", "369" -> {}
             "324" -> findBuffer(m.param(1))?.let { info(it, "Channel modes: ${m.params.drop(2).joinToString(" ")}") }
             "329" -> {}
             "401", "402", "403", "404", "405", "406", "421", "442", "461", "471", "472", "473", "474", "475", "476", "477",
             "481", "482", "483", "441", "443", "467", "437", "438", "384", "447" -> {
+                pendingWhois.remove(m.param(1).lowercase())
                 val target = findBuffer(m.param(1)) ?: activeOrServer()
                 error(target, "${m.param(1)}: ${m.last}".removePrefix(": "))
             }
@@ -430,6 +443,11 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
             }
         }
         return welcomed
+    }
+
+    private fun whoisUpdate(nick: String, f: (WhoisInfo) -> WhoisInfo) {
+        val k = nick.lowercase()
+        pendingWhois[k]?.let { pendingWhois[k] = f(it) }
     }
 
     private fun handleCap(m: IrcLine) {
@@ -526,6 +544,12 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
                 post(b, MsgType.NICK, old, if (self) "You are now known as $new" else "$old is now known as $new", time)
             } else if (b.kind == BufferKind.QUERY && b.name.equals(old, true)) {
                 info(b, "$old is now known as $new")
+                if (!self && findBuffer(new) == null) {
+                    val wasActive = repo.activeKey == b.key
+                    repo.history?.rename(config.id, b.name, new)
+                    b.name = new
+                    if (wasActive) repo.activeKey = b.key
+                }
             }
         }
     }
@@ -685,6 +709,21 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
         return true
     }
 
+    // ------------------------------------------------------------------ away
+
+    /** Marks us away/back automatically (e.g. screen off) without overriding a manual /away. */
+    fun setAutoAway(on: Boolean, message: String) {
+        if (on) {
+            if (status != Status.CONNECTED || away || autoAway) return
+            autoAway = true
+            send("AWAY :$message")
+        } else {
+            if (!autoAway) return
+            autoAway = false
+            if (status == Status.CONNECTED) send("AWAY")
+        }
+    }
+
     // ------------------------------------------------------------------ notification levels
 
     private fun defaultLevel(kind: BufferKind) = if (kind == BufferKind.QUERY) NotifyLevel.ALL else NotifyLevel.MENTIONS
@@ -763,7 +802,9 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
     fun sendInput(b: BufferState, text: String) {
         for (line in text.split('\n')) {
             if (line.isBlank()) continue
-            if (line.startsWith("/") && !line.startsWith("//")) runCommand(b, line.substring(1), false)
+            val expanded = expandAlias(parseAliases(repo.settings.aliases), line)
+            if (expanded != null) { if (expanded.startsWith("/")) runCommand(b, expanded.substring(1), false) else say(b, expanded) }
+            else if (line.startsWith("/") && !line.startsWith("//")) runCommand(b, line.substring(1), false)
             else say(b, line.removePrefix("/"))
         }
     }
@@ -853,8 +894,8 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
             }
             "whois", "w" -> { if (need()) send("WHOIS ${rest.ifEmpty { if (b.kind == BufferKind.QUERY) b.name else nick }}") }
             "whowas" -> { if (need()) send("WHOWAS $rest") }
-            "away" -> { if (need()) send(if (rest.isEmpty()) "AWAY" else "AWAY :$rest") }
-            "back" -> { if (need()) send("AWAY") }
+            "away" -> { if (need()) { autoAway = false; send(if (rest.isEmpty()) "AWAY" else "AWAY :$rest") } }
+            "back" -> { if (need()) { autoAway = false; send("AWAY") } }
             "list" -> { if (need()) { channelList = emptyList(); send(if (rest.isEmpty()) "LIST" else "LIST $rest") } }
             "names" -> { if (need()) { val c = chan(rest) ?: return; send("NAMES $c") } }
             "mode" -> {

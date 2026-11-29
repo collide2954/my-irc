@@ -53,6 +53,7 @@ class IrcRepo(private val app: Context) : IrcHost {
     init {
         store.loadNetworks().forEach { networks.add(NetworkState(this, it)) }
         registerNetworkCallback()
+        registerScreenReceiver()
     }
 
     fun start() {
@@ -166,6 +167,33 @@ class IrcRepo(private val app: Context) : IrcHost {
     fun disconnectAll() {
         networks.forEach { it.disconnect() }
     }
+
+    private var awayJob: kotlinx.coroutines.Job? = null
+
+    /** Marks you away a couple of minutes after the screen turns off, and back when it turns on. */
+    private fun registerScreenReceiver() {
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                when (i.action) {
+                    Intent.ACTION_SCREEN_OFF -> if (settings.autoAway) {
+                        awayJob?.cancel()
+                        awayJob = scope.launch {
+                            kotlinx.coroutines.delay(AUTO_AWAY_DELAY_MS)
+                            networks.forEach { it.setAutoAway(true, settings.autoAwayMessage) }
+                        }
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        awayJob?.cancel()
+                        networks.forEach { it.setAutoAway(false, "") }
+                    }
+                }
+            }
+        }
+        val f = android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) }
+        ContextCompat.registerReceiver(app, r, f, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    private companion object { const val AUTO_AWAY_DELAY_MS = 120_000L }
 
     private fun registerNetworkCallback() {
         val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager

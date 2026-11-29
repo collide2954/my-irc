@@ -35,8 +35,9 @@ enum class NotifyLevel { ALL, MENTIONS, MUTED }
 
 enum class BufferKind { SERVER, CHANNEL, QUERY }
 
-class BufferState(val net: NetworkState, val name: String, val kind: BufferKind) {
-    val key: String = bufferKey(net.config.id, name)
+class BufferState(val net: NetworkState, initialName: String, val kind: BufferKind) {
+    var name by mutableStateOf(initialName)
+    val key: String get() = bufferKey(net.config.id, name)
     val messages = mutableStateListOf<ChatMessage>()
     val members = mutableStateMapOf<String, Member>()
     var topic by mutableStateOf("")
@@ -65,3 +66,20 @@ class BufferState(val net: NetworkState, val name: String, val kind: BufferKind)
 }
 
 fun bufferKey(netId: String, name: String) = "$netId|${name.lowercase()}"
+
+/** Everything the server told us about a user in response to WHOIS. */
+data class WhoisInfo(
+    val nick: String,
+    val user: String = "",
+    val host: String = "",
+    val realName: String = "",
+    val server: String = "",
+    val serverInfo: String = "",
+    val idleSeconds: Long? = null,
+    val signon: Long? = null,
+    val channels: List<String> = emptyList(),
+    val account: String? = null,
+    val secure: Boolean = false,
+    val operator: Boolean = false,
+    val away: String? = null,
+)

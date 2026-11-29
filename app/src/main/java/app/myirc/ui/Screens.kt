@@ -116,6 +116,21 @@ fun SettingsScreen(repo: IrcRepo, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp), shape = RoundedCornerShape(14.dp),
             )
 
+            SectionTitle("Away")
+            SwitchRow("Auto-away", "Mark me away 2 minutes after the screen turns off", s.autoAway) { repo.updateSettings(s.copy(autoAway = it)) }
+            if (s.autoAway) OutlinedTextField(
+                s.autoAwayMessage, { repo.updateSettings(s.copy(autoAwayMessage = it)) },
+                label = { Text("Away message") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp), shape = RoundedCornerShape(14.dp),
+            )
+
+            SectionTitle("Aliases")
+            OutlinedTextField(
+                s.aliases, { repo.updateSettings(s.copy(aliases = it)) },
+                label = { Text("One per line: name=/command \$1 \$2- \$*") }, minLines = 3,
+                modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+            )
+
             SectionTitle("Background")
             SwitchRow("Notifications", "Private messages and mentions", s.notifications) { repo.updateSettings(s.copy(notifications = it)) }
             SwitchRow("Hold wake lock while connected", "Keeps connections alive when the screen is off. Uses more battery.", s.wakeLock) {

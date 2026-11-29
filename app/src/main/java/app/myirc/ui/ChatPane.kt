@@ -265,6 +265,7 @@ private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit
             },
         )
     }
+    net.whois?.let { w -> WhoisSheet(w, net, buffer) { net.whois = null } }
     if (showNotify) {
         val current = net.notifyLevel(buffer)
         AlertDialog(
@@ -423,8 +424,20 @@ private fun MessageRow(m: ChatMessage, grouped: Boolean, time: String, s: app.my
                 )
             }
             val bg = if (flash) cs.primaryContainer.copy(alpha = 0.7f) else if (m.mention) cs.tertiaryContainer.copy(alpha = if (dark) 0.35f else 0.6f) else Color.Transparent
+            var msgMenu by remember { mutableStateOf(false) }
+            val ctx = androidx.compose.ui.platform.LocalContext.current
             val rowMod = Modifier.fillMaxWidth().background(bg)
-                .combinedClickable(onClick = {}, onLongClick = { clip.setText(AnnotatedString(stripFormatting(m.text))) })
+                .combinedClickable(onClick = {}, onLongClick = { msgMenu = true })
+            Box {
+                DropdownMenu(msgMenu, { msgMenu = false }) {
+                    DropdownMenuItem(text = { Text("Copy") }, onClick = { msgMenu = false; clip.setText(AnnotatedString(stripFormatting(m.text))) })
+                    DropdownMenuItem(text = { Text("Share") }, onClick = {
+                        msgMenu = false
+                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                            .putExtra(android.content.Intent.EXTRA_TEXT, "<$sender> ${stripFormatting(m.text)}")
+                        ctx.startActivity(android.content.Intent.createChooser(send, "Share message").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                    })
+                }
             if (s.cozyLayout) {
                 Row(rowMod.padding(horizontal = 12.dp, vertical = if (grouped) 1.dp else 5.dp)) {
                     if (grouped) Spacer(Modifier.width(48.dp)) else {
@@ -463,6 +476,7 @@ private fun MessageRow(m: ChatMessage, grouped: Boolean, time: String, s: app.my
                     }
                 }
                 Text(line, rowMod.padding(horizontal = 12.dp, vertical = 2.dp), style = base)
+            }
             }
         }
         else -> {
@@ -687,4 +701,50 @@ private fun SearchResults(buffer: BufferState, query: String, modifier: Modifier
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun WhoisSheet(w: app.myirc.irc.WhoisInfo, net: NetworkState, buffer: BufferState, onDismiss: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val clip = LocalClipboardManager.current
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Avatar(w.nick, 52.dp); Spacer(Modifier.width(14.dp))
+                Column {
+                    Text(w.nick, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    if (w.realName.isNotBlank()) Text(w.realName, color = cs.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            fun row(label: String, value: String?) = value?.takeIf { it.isNotBlank() }
+            @Composable fun Row2(label: String, value: String?) {
+                if (value.isNullOrBlank()) return
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Text(label, Modifier.width(96.dp), style = MaterialTheme.typography.labelLarge, color = cs.primary)
+                    Text(value, Modifier.weight(1f))
+                }
+            }
+            Row2("Host", "${w.user}@${w.host}")
+            Row2("Server", w.server)
+            Row2("Account", w.account)
+            Row2("Idle", w.idleSeconds?.let { formatIdle(it) })
+            Row2("Signed on", w.signon?.let { java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it * 1000)) })
+            Row2("Away", w.away)
+            Row2("Channels", w.channels.joinToString("  "))
+            val flags = listOfNotNull(if (w.secure) "Secure connection" else null, if (w.operator) "IRC operator" else null).joinToString(" · ")
+            Row2("Status", flags)
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { onDismiss(); net.runCommand(buffer, "query ${w.nick}", false) }) { Text("Message") }
+                TextButton(onClick = { clip.setText(AnnotatedString("${w.nick}!${w.user}@${w.host}")) }) { Text("Copy mask") }
+            }
+        }
+    }
+}
+
+private fun formatIdle(sec: Long): String {
+    val d = sec / 86400; val h = sec % 86400 / 3600; val m = sec % 3600 / 60; val s = sec % 60
+    return buildString { if (d > 0) append("${d}d "); if (h > 0) append("${h}h "); if (m > 0) append("${m}m "); append("${s}s") }
 }
