@@ -38,6 +38,7 @@ data class AppSettings(
     val highlightWords: String = "",
     val notifications: Boolean = true,
     val wakeLock: Boolean = true,
+    val startOnBoot: Boolean = true,
     val quitMessage: String = "Bye!",
 )
 
@@ -51,3 +52,7 @@ val Presets = listOf(
     NetworkPreset("EFnet", "irc.efnet.org", 6697, true, emptyList()),
     NetworkPreset("Undernet", "irc.undernet.org", 6667, false, emptyList()),
 )
+
+/** Whether connections should be brought up after the device boots or the app is updated. */
+fun shouldStartOnBoot(settings: AppSettings, networks: List<NetworkConfig>): Boolean =
+    settings.startOnBoot && networks.any { it.autoConnect }

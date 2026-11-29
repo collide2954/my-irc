@@ -121,6 +121,9 @@ fun SettingsScreen(repo: IrcRepo, onBack: () -> Unit) {
             SwitchRow("Hold wake lock while connected", "Keeps connections alive when the screen is off. Uses more battery.", s.wakeLock) {
                 repo.updateSettings(s.copy(wakeLock = it))
             }
+            SwitchRow("Start on boot", "Reconnect automatically after restarting your phone", s.startOnBoot) {
+                repo.updateSettings(s.copy(startOnBoot = it))
+            }
             Spacer(Modifier.height(16.dp))
             Text("MyIRC 1.0", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelMedium)
         }
