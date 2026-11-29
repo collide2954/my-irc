@@ -45,6 +45,12 @@ data class AppSettings(
     val notifications: Boolean = true,
     val wakeLock: Boolean = true,
     val startOnBoot: Boolean = true,
+    val autoAway: Boolean = false,
+    val autoAwayMessage: String = "Away from keyboard",
+    val aliases: String = "",
+    val notifySound: Boolean = true,
+    val notifyVibrate: Boolean = true,
+    val linkPreviews: Boolean = false,
     val quitMessage: String = "Bye!",
 )
 

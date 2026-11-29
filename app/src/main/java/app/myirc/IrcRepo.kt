@@ -12,6 +12,9 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import app.myirc.data.AppSettings
 import app.myirc.data.NetworkConfig
+import app.myirc.data.decodeBackup
+import app.myirc.data.encodeBackup
+import app.myirc.data.mergeNetworks
 import app.myirc.data.Store
 import app.myirc.irc.BufferState
 import app.myirc.irc.FileHistoryStore
@@ -53,6 +56,7 @@ class IrcRepo(private val app: Context) : IrcHost {
     init {
         store.loadNetworks().forEach { networks.add(NetworkState(this, it)) }
         registerNetworkCallback()
+        registerScreenReceiver()
     }
 
     fun start() {
@@ -69,6 +73,22 @@ class IrcRepo(private val app: Context) : IrcHost {
         persist()
         n.connect()
         return n
+    }
+
+    fun exportBackup(): String = encodeBackup(networks.map { it.config }, settings)
+
+    /** Restores networks and settings from a backup file. @return number of networks imported, or null if invalid. */
+    fun importBackup(text: String): Int? {
+        val backup = decodeBackup(text) ?: return null
+        val merged = mergeNetworks(networks.map { it.config }, backup.networks)
+        for (cfg in merged) {
+            val existing = networkById(cfg.id)
+            if (existing != null) existing.config = cfg
+            else networks.add(NetworkState(this, cfg).also { if (cfg.autoConnect) it.connect() })
+        }
+        updateSettings(backup.settings)
+        persist()
+        return backup.networks.size
     }
 
     override fun updateNetwork(cfg: NetworkConfig) {
@@ -118,7 +138,7 @@ class IrcRepo(private val app: Context) : IrcHost {
 
     override fun notify(buf: BufferState, sender: String, text: String) {
         if (!settings.notifications) return
-        notifier.message(buf, sender, stripFormatting(text))
+        notifier.message(buf, sender, stripFormatting(text), settings.notifySound, settings.notifyVibrate)
     }
 
     // ------------------------------------------------------------ settings
@@ -166,6 +186,33 @@ class IrcRepo(private val app: Context) : IrcHost {
     fun disconnectAll() {
         networks.forEach { it.disconnect() }
     }
+
+    private var awayJob: kotlinx.coroutines.Job? = null
+
+    /** Marks you away a couple of minutes after the screen turns off, and back when it turns on. */
+    private fun registerScreenReceiver() {
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) {
+                when (i.action) {
+                    Intent.ACTION_SCREEN_OFF -> if (settings.autoAway) {
+                        awayJob?.cancel()
+                        awayJob = scope.launch {
+                            kotlinx.coroutines.delay(AUTO_AWAY_DELAY_MS)
+                            networks.forEach { it.setAutoAway(true, settings.autoAwayMessage) }
+                        }
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        awayJob?.cancel()
+                        networks.forEach { it.setAutoAway(false, "") }
+                    }
+                }
+            }
+        }
+        val f = android.content.IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON) }
+        ContextCompat.registerReceiver(app, r, f, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    private companion object { const val AUTO_AWAY_DELAY_MS = 120_000L }
 
     private fun registerNetworkCallback() {
         val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager

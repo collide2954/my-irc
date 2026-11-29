@@ -35,8 +35,9 @@ enum class NotifyLevel { ALL, MENTIONS, MUTED }
 
 enum class BufferKind { SERVER, CHANNEL, QUERY }
 
-class BufferState(val net: NetworkState, val name: String, val kind: BufferKind) {
-    val key: String = bufferKey(net.config.id, name)
+class BufferState(val net: NetworkState, initialName: String, val kind: BufferKind) {
+    var name by mutableStateOf(initialName)
+    val key: String get() = bufferKey(net.config.id, name)
     val messages = mutableStateListOf<ChatMessage>()
     val members = mutableStateMapOf<String, Member>()
     var topic by mutableStateOf("")
@@ -44,6 +45,18 @@ class BufferState(val net: NetworkState, val name: String, val kind: BufferKind)
     var unread by mutableIntStateOf(0)
     var mentions by mutableIntStateOf(0)
     var online by mutableStateOf(true)
+    var modes by mutableStateOf<Set<Char>>(emptySet())
+    var chanKey by mutableStateOf<String?>(null)
+    var limit by mutableStateOf<Int?>(null)
+    var bans by mutableStateOf<List<BanEntry>>(emptyList())
+    var quiets by mutableStateOf<List<BanEntry>>(emptyList())
+
+    /** Whether [nick] has channel-operator rank or higher here. */
+    fun isOp(nick: String): Boolean = net.hasOpRank(members[nick.lowercase()]?.prefixes ?: "")
+
+    fun resetChannelState() {
+        modes = emptySet(); chanKey = null; limit = null; bans = emptyList(); quiets = emptyList()
+    }
 
     val detached: Boolean get() = kind == BufferKind.CHANNEL && net.isDetached(name)
 
@@ -65,3 +78,20 @@ class BufferState(val net: NetworkState, val name: String, val kind: BufferKind)
 }
 
 fun bufferKey(netId: String, name: String) = "$netId|${name.lowercase()}"
+
+/** Everything the server told us about a user in response to WHOIS. */
+data class WhoisInfo(
+    val nick: String,
+    val user: String = "",
+    val host: String = "",
+    val realName: String = "",
+    val server: String = "",
+    val serverInfo: String = "",
+    val idleSeconds: Long? = null,
+    val signon: Long? = null,
+    val channels: List<String> = emptyList(),
+    val account: String? = null,
+    val secure: Boolean = false,
+    val operator: Boolean = false,
+    val away: String? = null,
+)
