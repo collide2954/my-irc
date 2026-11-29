@@ -12,6 +12,9 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import app.myirc.data.AppSettings
 import app.myirc.data.NetworkConfig
+import app.myirc.data.decodeBackup
+import app.myirc.data.encodeBackup
+import app.myirc.data.mergeNetworks
 import app.myirc.data.Store
 import app.myirc.irc.BufferState
 import app.myirc.irc.FileHistoryStore
@@ -72,6 +75,22 @@ class IrcRepo(private val app: Context) : IrcHost {
         return n
     }
 
+    fun exportBackup(): String = encodeBackup(networks.map { it.config }, settings)
+
+    /** Restores networks and settings from a backup file. @return number of networks imported, or null if invalid. */
+    fun importBackup(text: String): Int? {
+        val backup = decodeBackup(text) ?: return null
+        val merged = mergeNetworks(networks.map { it.config }, backup.networks)
+        for (cfg in merged) {
+            val existing = networkById(cfg.id)
+            if (existing != null) existing.config = cfg
+            else networks.add(NetworkState(this, cfg).also { if (cfg.autoConnect) it.connect() })
+        }
+        updateSettings(backup.settings)
+        persist()
+        return backup.networks.size
+    }
+
     override fun updateNetwork(cfg: NetworkConfig) {
         networkById(cfg.id)?.config = cfg
         persist()
@@ -119,7 +138,7 @@ class IrcRepo(private val app: Context) : IrcHost {
 
     override fun notify(buf: BufferState, sender: String, text: String) {
         if (!settings.notifications) return
-        notifier.message(buf, sender, stripFormatting(text))
+        notifier.message(buf, sender, stripFormatting(text), settings.notifySound, settings.notifyVibrate)
     }
 
     // ------------------------------------------------------------ settings

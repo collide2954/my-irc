@@ -43,6 +43,8 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,6 +69,8 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.asImageBitmap
+import app.myirc.irc.firstPreviewUrl
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -160,6 +164,7 @@ private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit
     var showMembers by remember { mutableStateOf(false) }
     var showTopic by remember { mutableStateOf(false) }
     var showNotify by remember { mutableStateOf(false) }
+    var showChanSettings by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var jumpTo by remember { mutableStateOf<Long?>(null) }
@@ -218,6 +223,11 @@ private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit
                             if (buffer.kind == BufferKind.QUERY) {
                                 DropdownMenuItem(text = { Text("Whois") }, onClick = { menu = false; net.runCommand(buffer, "whois ${buffer.name}", false) })
                             }
+                            if (buffer.kind == BufferKind.CHANNEL && buffer.joined) {
+                                DropdownMenuItem(text = { Text("Channel settings") }, onClick = {
+                                    menu = false; net.requestChannelInfo(buffer); showChanSettings = true
+                                })
+                            }
                             if (buffer.kind != BufferKind.SERVER) {
                                 DropdownMenuItem(
                                     text = { Text("Notifications · " + when (net.notifyLevel(buffer)) {
@@ -265,6 +275,7 @@ private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit
             },
         )
     }
+    if (showChanSettings) ChannelSettingsSheet(buffer, net) { showChanSettings = false }
     net.whois?.let { w -> WhoisSheet(w, net, buffer) { net.whois = null } }
     if (showNotify) {
         val current = net.notifyLevel(buffer)
@@ -461,6 +472,7 @@ private fun MessageRow(m: ChatMessage, grouped: Boolean, time: String, s: app.my
                             MsgType.NOTICE -> Text(body, style = base.copy(color = cs.secondary))
                             else -> Text(body, style = base)
                         }
+                        if (s.linkPreviews && m.type != MsgType.NOTICE) firstPreviewUrl(m.text)?.let { LinkCard(it) }
                     }
                 }
             } else {
@@ -637,6 +649,14 @@ private fun NickSheet(nick: String, buffer: BufferState, onDismiss: () -> Unit, 
                 if (net.isIgnoredNick(nick)) Action("Stop ignoring") { net.unignore(nick) }
                 else Action("Ignore") { net.ignore(nick) }
             }
+            if (buffer.kind == BufferKind.CHANNEL && !isMe && buffer.isOp(net.nick)) {
+                val target = buffer.members[nick.lowercase()]
+                val isOpped = target?.prefixes?.contains('@') == true
+                val isVoiced = target?.prefixes?.contains('+') == true
+                Action(if (isOpped) "Remove operator" else "Give operator") { net.runCommand(buffer, (if (isOpped) "deop " else "op ") + nick, false) }
+                Action(if (isVoiced) "Remove voice" else "Give voice") { net.runCommand(buffer, (if (isVoiced) "devoice " else "voice ") + nick, false) }
+                Action("Ban") { net.runCommand(buffer, "ban $nick!*@*", false) }
+            }
             if (buffer.kind == BufferKind.CHANNEL && !isMe) {
                 Action("Kick") { net.runCommand(buffer, "kick $nick", false) }
             }
@@ -747,4 +767,107 @@ private fun WhoisSheet(w: app.myirc.irc.WhoisInfo, net: NetworkState, buffer: Bu
 private fun formatIdle(sec: Long): String {
     val d = sec / 86400; val h = sec % 86400 / 3600; val m = sec % 3600 / 60; val s = sec % 60
     return buildString { if (d > 0) append("${d}d "); if (h > 0) append("${h}h "); if (m > 0) append("${m}m "); append("${s}s") }
+}
+
+@Composable
+private fun LinkCard(url: String) {
+    val cs = MaterialTheme.colorScheme
+    val preview by produceState<app.myirc.irc.LinkPreview?>(null, url) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.myirc.irc.SharedLinkFetcher.fetch(url) }
+    }
+    val p = preview ?: return
+    val image by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.image) {
+        val u = p.image ?: return@produceState
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val bytes = app.myirc.irc.SharedLinkFetcher.fetchImage(u) ?: return@withContext null
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+            var sample = 1
+            while (o.outWidth / sample > 1000) sample *= 2
+            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+                ?.asImageBitmap()
+        }
+    }
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    Column(
+        Modifier.padding(top = 6.dp).fillMaxWidth(0.92f).clip(RoundedCornerShape(14.dp))
+            .background(cs.surfaceContainerHigh).clickable { runCatching { uri.openUri(url) } },
+    ) {
+        image?.let {
+            androidx.compose.foundation.Image(
+                it, null, Modifier.fillMaxWidth().height(150.dp),
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            )
+        }
+        Column(Modifier.padding(12.dp)) {
+            Text(p.site, style = MaterialTheme.typography.labelSmall, color = cs.primary, maxLines = 1)
+            Text(p.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            p.description?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ChannelSettingsSheet(buffer: BufferState, net: NetworkState, onDismiss: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val op = buffer.isOp(net.nick)
+    var topic by remember { mutableStateOf(stripFormatting(buffer.topic)) }
+    var key by remember(buffer.chanKey) { mutableStateOf(buffer.chanKey ?: "") }
+    var limit by remember(buffer.limit) { mutableStateOf(buffer.limit?.toString() ?: "") }
+    var newBan by remember { mutableStateOf("") }
+    val flags = listOf('n' to "No outside messages", 't' to "Only ops set topic", 'i' to "Invite only", 'm' to "Moderated", 's' to "Secret", 'p' to "Private")
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 20.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
+            item {
+                Text(buffer.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                if (!op) Text("You need operator status to change most settings.", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(12.dp))
+                Text("Topic", style = MaterialTheme.typography.labelLarge, color = cs.primary)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(topic, { topic = it }, Modifier.weight(1f), shape = RoundedCornerShape(14.dp), maxLines = 3)
+                    TextButton(onClick = { net.runCommand(buffer, "topic $topic", false) }) { Text("Set") }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text("Modes", style = MaterialTheme.typography.labelLarge, color = cs.primary)
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((f, label) in flags) FilterChip(
+                        selected = f in buffer.modes, enabled = op,
+                        onClick = { net.setChannelFlag(buffer, f, f !in buffer.modes) }, label = { Text("+$f  $label") },
+                    )
+                }
+                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(key, { key = it }, Modifier.weight(1f), label = { Text("Key") }, singleLine = true, enabled = op, shape = RoundedCornerShape(14.dp))
+                    TextButton(enabled = op, onClick = { net.setChannelKey(buffer, key.ifBlank { null }) }) { Text(if (key.isBlank()) "Clear" else "Set") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(limit, { limit = it.filter(Char::isDigit) }, Modifier.weight(1f), label = { Text("User limit") }, singleLine = true, enabled = op, shape = RoundedCornerShape(14.dp))
+                    TextButton(enabled = op, onClick = { net.setChannelLimit(buffer, limit.toIntOrNull()) }) { Text(if (limit.isBlank()) "Clear" else "Set") }
+                }
+                Spacer(Modifier.height(16.dp))
+                Text("Bans · ${buffer.bans.size}", style = MaterialTheme.typography.labelLarge, color = cs.primary)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(newBan, { newBan = it }, Modifier.weight(1f), label = { Text("Add ban (nick!user@host)") }, singleLine = true, enabled = op, shape = RoundedCornerShape(14.dp))
+                    TextButton(enabled = op && newBan.isNotBlank(), onClick = { net.runCommand(buffer, "ban $newBan", false); newBan = "" }) { Text("Ban") }
+                }
+            }
+            items(buffer.bans, key = { "b" + it.mask }) { e -> MaskRow(e, op) { net.runCommand(buffer, "unban ${e.mask}", false) } }
+            if (buffer.quiets.isNotEmpty()) {
+                item { Text("Quiets · ${buffer.quiets.size}", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.labelLarge, color = cs.primary) }
+                items(buffer.quiets, key = { "q" + it.mask }) { e -> MaskRow(e, op) { net.send("MODE ${buffer.name} -q ${e.mask}") } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MaskRow(e: app.myirc.irc.BanEntry, canRemove: Boolean, onRemove: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(e.mask, fontWeight = FontWeight.Medium)
+            val when_ = if (e.time > 0) java.text.DateFormat.getDateInstance().format(java.util.Date(e.time * 1000)) else ""
+            Text("by ${e.setBy} $when_".trim(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (canRemove) IconButton(onClick = onRemove) { Icon(Icons.Default.Close, "Remove") }
+    }
 }

@@ -16,17 +16,28 @@ import androidx.core.content.ContextCompat
 import app.myirc.irc.BufferKind
 import app.myirc.irc.BufferState
 
+/** Notification channels can't be edited once created, so each sound/vibrate combination gets its own. */
+fun messageChannelId(sound: Boolean, vibrate: Boolean) = "messages_${if (sound) "s" else "q"}${if (vibrate) "v" else "n"}"
+
 class Notifier(private val ctx: Context) {
     private val history = HashMap<String, ArrayList<Triple<String, String, Long>>>()
 
     init {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
-            NotificationChannel(CH_MESSAGES, "Mentions & messages", NotificationManager.IMPORTANCE_HIGH).apply {
-                description = "Private messages and highlights"
-                enableLights(true)
-            }
-        )
+        for (sound in listOf(true, false)) for (vib in listOf(true, false)) {
+            nm.createNotificationChannel(
+                NotificationChannel(
+                    messageChannelId(sound, vib),
+                    "Mentions & messages" + (if (sound) "" else " (no sound)") + (if (vib) "" else " (no vibration)"),
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "Private messages and highlights"
+                    enableLights(true)
+                    enableVibration(vib)
+                    if (!sound) setSound(null, null)
+                }
+            )
+        }
         nm.createNotificationChannel(
             NotificationChannel(CH_SERVICE, "Connection", NotificationManager.IMPORTANCE_LOW).apply {
                 description = "Keeps your IRC connections alive"
@@ -56,7 +67,7 @@ class Notifier(private val ctx: Context) {
             .build()
     }
 
-    fun message(buf: BufferState, sender: String, text: String) {
+    fun message(buf: BufferState, sender: String, text: String, sound: Boolean = true, vibrate: Boolean = true) {
         if (Build_needsPermission() && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val list = history.getOrPut(buf.key) { ArrayList() }
         list.add(Triple(sender, text, System.currentTimeMillis()))
@@ -86,7 +97,7 @@ class Notifier(private val ctx: Context) {
             .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY)
             .setShowsUserInterface(false).build()
 
-        val n = NotificationCompat.Builder(ctx, CH_MESSAGES)
+        val n = NotificationCompat.Builder(ctx, messageChannelId(sound, vibrate))
             .setSmallIcon(R.drawable.ic_stat_irc)
             .setStyle(style)
             .setContentIntent(open)
@@ -108,7 +119,6 @@ class Notifier(private val ctx: Context) {
     private fun Build_needsPermission() = android.os.Build.VERSION.SDK_INT >= 33
 
     companion object {
-        const val CH_MESSAGES = "messages"
         const val CH_SERVICE = "service"
         const val EXTRA_BUFFER = "buffer"
         const val SERVICE_ID = 1

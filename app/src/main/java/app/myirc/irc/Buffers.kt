@@ -45,6 +45,18 @@ class BufferState(val net: NetworkState, initialName: String, val kind: BufferKi
     var unread by mutableIntStateOf(0)
     var mentions by mutableIntStateOf(0)
     var online by mutableStateOf(true)
+    var modes by mutableStateOf<Set<Char>>(emptySet())
+    var chanKey by mutableStateOf<String?>(null)
+    var limit by mutableStateOf<Int?>(null)
+    var bans by mutableStateOf<List<BanEntry>>(emptyList())
+    var quiets by mutableStateOf<List<BanEntry>>(emptyList())
+
+    /** Whether [nick] has channel-operator rank or higher here. */
+    fun isOp(nick: String): Boolean = net.hasOpRank(members[nick.lowercase()]?.prefixes ?: "")
+
+    fun resetChannelState() {
+        modes = emptySet(); chanKey = null; limit = null; bans = emptyList(); quiets = emptyList()
+    }
 
     val detached: Boolean get() = kind == BufferKind.CHANNEL && net.isDetached(name)
 

@@ -104,6 +104,9 @@ fun SettingsScreen(repo: IrcRepo, onBack: () -> Unit) {
 
             SectionTitle("Chat")
             SwitchRow("Show joins, parts and quits", null, s.showJoinPart) { repo.updateSettings(s.copy(showJoinPart = it)) }
+            SwitchRow("Link previews", "Fetches linked pages to show a title and image. The site sees your IP address.", s.linkPreviews) {
+                repo.updateSettings(s.copy(linkPreviews = it))
+            }
             SwitchRow("Show server MOTD", null, s.showMotd) { repo.updateSettings(s.copy(showMotd = it)) }
             OutlinedTextField(
                 s.highlightWords, { repo.updateSettings(s.copy(highlightWords = it)) },
@@ -133,12 +136,16 @@ fun SettingsScreen(repo: IrcRepo, onBack: () -> Unit) {
 
             SectionTitle("Background")
             SwitchRow("Notifications", "Private messages and mentions", s.notifications) { repo.updateSettings(s.copy(notifications = it)) }
+            SwitchRow("Notification sound", null, s.notifySound) { repo.updateSettings(s.copy(notifySound = it)) }
+            SwitchRow("Notification vibration", null, s.notifyVibrate) { repo.updateSettings(s.copy(notifyVibrate = it)) }
             SwitchRow("Hold wake lock while connected", "Keeps connections alive when the screen is off. Uses more battery.", s.wakeLock) {
                 repo.updateSettings(s.copy(wakeLock = it))
             }
             SwitchRow("Start on boot", "Reconnect automatically after restarting your phone", s.startOnBoot) {
                 repo.updateSettings(s.copy(startOnBoot = it))
             }
+            SectionTitle("Backup")
+            BackupSection(repo)
             Spacer(Modifier.height(16.dp))
             Text("MyIRC 1.0", color = MaterialTheme.colorScheme.outline, style = MaterialTheme.typography.labelMedium)
         }
@@ -307,4 +314,32 @@ fun ChannelListScreen(repo: IrcRepo, netId: String, onDone: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun BackupSection(repo: IrcRepo) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var status by remember { mutableStateOf<String?>(null) }
+    val export = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) status = runCatching {
+            ctx.contentResolver.openOutputStream(uri)!!.use { it.write(repo.exportBackup().toByteArray()) }
+            "Backup saved"
+        }.getOrElse { "Could not save backup" }
+    }
+    val import = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) status = runCatching {
+            val text = ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
+            repo.importBackup(text)?.let { "Restored $it network(s)" } ?: "That file isn't a MyIRC backup"
+        }.getOrElse { "Could not read backup" }
+    }
+    Text("Backups include saved passwords. Keep the file private.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.material3.FilledTonalButton(onClick = { export.launch("myirc-backup.json") }) { Text("Export") }
+        androidx.compose.material3.OutlinedButton(onClick = { import.launch(arrayOf("application/json", "*/*")) }) { Text("Import") }
+    }
+    status?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.primary) }
 }
