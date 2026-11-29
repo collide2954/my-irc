@@ -102,6 +102,7 @@ import app.myirc.irc.BufferState
 import app.myirc.irc.ChatMessage
 import app.myirc.irc.MsgType
 import app.myirc.irc.NetworkState
+import app.myirc.irc.NotifyLevel
 import app.myirc.irc.Status
 import app.myirc.irc.isChat
 import app.myirc.irc.nickColor
@@ -158,6 +159,7 @@ private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit
     var menu by remember { mutableStateOf(false) }
     var showMembers by remember { mutableStateOf(false) }
     var showTopic by remember { mutableStateOf(false) }
+    var showNotify by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
     var jumpTo by remember { mutableStateOf<Long?>(null) }
@@ -216,6 +218,13 @@ private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit
                             if (buffer.kind == BufferKind.QUERY) {
                                 DropdownMenuItem(text = { Text("Whois") }, onClick = { menu = false; net.runCommand(buffer, "whois ${buffer.name}", false) })
                             }
+                            if (buffer.kind != BufferKind.SERVER) {
+                                DropdownMenuItem(
+                                    text = { Text("Notifications · " + when (net.notifyLevel(buffer)) {
+                                        NotifyLevel.ALL -> "all"; NotifyLevel.MENTIONS -> "mentions"; NotifyLevel.MUTED -> "muted" }) },
+                                    onClick = { menu = false; showNotify = true },
+                                )
+                            }
                             DropdownMenuItem(text = { Text("Clear messages") }, onClick = { menu = false; net.clearBuffer(buffer) })
                             if (buffer.kind != BufferKind.SERVER) {
                                 DropdownMenuItem(text = { Text("Close") }, onClick = { menu = false; net.closeBuffer(buffer) })
@@ -254,6 +263,32 @@ private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit
                 val nt = if (t.isBlank()) "$n: " else t.trimEnd() + " $n "
                 input = TextFieldValue(nt, androidx.compose.ui.text.TextRange(nt.length)); repo.drafts[buffer.key] = nt
             },
+        )
+    }
+    if (showNotify) {
+        val current = net.notifyLevel(buffer)
+        AlertDialog(
+            onDismissRequest = { showNotify = false },
+            title = { Text("Notifications for ${buffer.name}") },
+            text = {
+                Column {
+                    for ((lvl, label, sub) in listOf(
+                        Triple(NotifyLevel.ALL, "All messages", "Notify for every message"),
+                        Triple(NotifyLevel.MENTIONS, "Mentions only", "Only when your nick or a highlight word is used"),
+                        Triple(NotifyLevel.MUTED, "Muted", "Never notify or show mention badges"),
+                    )) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { net.setNotifyLevel(buffer, lvl); showNotify = false }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            androidx.compose.material3.RadioButton(selected = current == lvl, onClick = null)
+                            Spacer(Modifier.width(12.dp))
+                            Column { Text(label); Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showNotify = false }) { Text("Close") } },
         )
     }
     if (showTopic) {
@@ -584,6 +619,10 @@ private fun NickSheet(nick: String, buffer: BufferState, onDismiss: () -> Unit, 
             if (!isMe) Action("Send private message") { net.runCommand(buffer, "query $nick", false) }
             Action("Whois") { net.runCommand(buffer, "whois $nick", false) }
             Action("Copy nickname") { clip.setText(AnnotatedString(nick)) }
+            if (!isMe) {
+                if (net.isIgnoredNick(nick)) Action("Stop ignoring") { net.unignore(nick) }
+                else Action("Ignore") { net.ignore(nick) }
+            }
             if (buffer.kind == BufferKind.CHANNEL && !isMe) {
                 Action("Kick") { net.runCommand(buffer, "kick $nick", false) }
             }

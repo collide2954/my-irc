@@ -366,4 +366,105 @@ class NetworkStateTest {
         val b = joined("#x")
         assertNull(net.reveal(b, ChatMessage(MsgType.MESSAGE, "zed", "never said", 5)))
     }
+
+    // ---- per-buffer notification level ----
+    @Test fun defaultsAreMentionsForChannelsAndAllForQueries() {
+        val c = joined("#x")
+        net.feed(":bob!u@h PRIVMSG me :hi")
+        assertEquals(NotifyLevel.MENTIONS, net.notifyLevel(c))
+        assertEquals(NotifyLevel.ALL, net.notifyLevel(net.findBuffer("bob")!!))
+    }
+
+    @Test fun allLevelNotifiesEveryChannelMessage() {
+        val c = joined("#x")
+        net.setNotifyLevel(c, NotifyLevel.ALL)
+        net.feed(":bob!u@h PRIVMSG #x :plain chatter")
+        assertEquals(1, host.notified.size)
+    }
+
+    @Test fun mutedNeverNotifiesNorBadgesMentions() {
+        val c = joined("#x")
+        net.setNotifyLevel(c, NotifyLevel.MUTED)
+        net.feed(":bob!u@h PRIVMSG #x :hey me, look")
+        assertTrue(host.notified.isEmpty())
+        assertEquals(0, c.mentions)
+        assertEquals(1, c.unread)           // still tracked quietly
+    }
+
+    @Test fun mutedQuerySilencesDirectMessages() {
+        net.feed(":bob!u@h PRIVMSG me :one")
+        val q = net.findBuffer("bob")!!
+        host.notified.clear()
+        val before = q.mentions
+        net.setNotifyLevel(q, NotifyLevel.MUTED)
+        net.feed(":bob!u@h PRIVMSG me :two")
+        assertTrue(host.notified.isEmpty()); assertEquals(before, q.mentions)
+    }
+
+    @Test fun mentionsLevelOnQueryOnlyNotifiesWhenNamed() {
+        net.feed(":bob!u@h PRIVMSG me :one")
+        val q = net.findBuffer("bob")!!
+        host.notified.clear()
+        net.setNotifyLevel(q, NotifyLevel.MENTIONS)
+        net.feed(":bob!u@h PRIVMSG me :nothing special")
+        assertTrue(host.notified.isEmpty())
+        net.feed(":bob!u@h PRIVMSG me :ok me, ping")
+        assertEquals(1, host.notified.size)
+    }
+
+    @Test fun detachedAllStillOnlyNotifiesMentions() {
+        val c = joined("#x"); net.setNotifyLevel(c, NotifyLevel.ALL); net.detach(c)
+        net.feed(":bob!u@h PRIVMSG #x :chatter")
+        assertTrue(host.notified.isEmpty())
+    }
+
+    @Test fun levelPersistsAndResetsToDefault() {
+        val c = joined("#X")
+        net.setNotifyLevel(c, NotifyLevel.MUTED)
+        assertEquals(NotifyLevel.MUTED, NetworkState(host, net.config).notifyLevel(NetworkState(host, net.config).getBuffer("#x")))
+        net.setNotifyLevel(c, NotifyLevel.MENTIONS)   // equals the channel default -> entry removed
+        assertTrue(net.config.notifyLevels.isEmpty())
+    }
+
+    @Test fun closingBufferForgetsItsLevel() {
+        val c = joined("#x"); net.setNotifyLevel(c, NotifyLevel.MUTED)
+        net.closeBuffer(c)
+        assertTrue(net.config.notifyLevels.isEmpty())
+    }
+
+    // ---- ignore ----
+    @Test fun ignoredUserMessagesAreDropped() {
+        net.sendInput(net.server, "/ignore troll")
+        net.feed(":troll!u@h PRIVMSG #x :buy stuff")
+        net.feed(":troll!u@h PRIVMSG me :psst")
+        net.feed(":troll!u@h NOTICE me :hey")
+        assertNull(net.findBuffer("#x")); assertNull(net.findBuffer("troll"))
+        assertTrue(host.notified.isEmpty())
+        assertTrue(net.server.messages.none { it.sender == "troll" })
+    }
+
+    @Test fun ignoreIsPersistedAndListed() {
+        net.sendInput(net.server, "/ignore Troll")
+        assertEquals(listOf("Troll"), host.savedConfigs.last().ignored)
+        net.sendInput(net.server, "/ignore")
+        assertTrue(net.server.messages.last().text.contains("Troll"))
+        net.sendInput(net.server, "/ignore troll")                 // duplicate ignored
+        assertEquals(1, net.config.ignored.size)
+    }
+
+    @Test fun unignoreRestoresMessages() {
+        net.sendInput(net.server, "/ignore troll")
+        net.sendInput(net.server, "/unignore TROLL")
+        assertTrue(net.config.ignored.isEmpty())
+        net.feed(":troll!u@h PRIVMSG #x :hello")
+        assertEquals("hello", net.findBuffer("#x")!!.messages.last().text)
+    }
+
+    @Test fun nonIgnoredUsersUnaffectedAndEventsStillShown() {
+        net.sendInput(net.server, "/ignore troll")
+        net.feed(":bob!u@h PRIVMSG #x :hi")
+        assertEquals("hi", net.findBuffer("#x")!!.messages.last().text)
+        net.feed(":troll!u@h JOIN #x")
+        assertTrue(net.findBuffer("#x")!!.members.containsKey("troll"))
+    }
 }
