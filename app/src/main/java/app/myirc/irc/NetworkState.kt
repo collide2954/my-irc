@@ -286,6 +286,9 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
         if (b.kind == BufferKind.CHANNEL && b.joined) send("PART ${b.name}")
         removeAutoJoin(b.name)
         removeDetached(b.name)
+        if (config.notifyLevels.containsKey(b.name.lowercase())) {
+            config = config.copy(notifyLevels = config.notifyLevels - b.name.lowercase()); repo.updateNetwork(config)
+        }
         repo.history?.delete(config.id, b.name)
         buffers.remove(b)
         if (repo.activeKey == b.key) repo.activeKey = server.key
@@ -305,12 +308,19 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
         if (type.isChat && !self) {
             val viewing = repo.isViewing(buf)
             val dm = buf.kind == BufferKind.QUERY
+            val level = notifyLevel(buf)
+            // Does this message deserve attention under the buffer's notification level?
+            val attention = when (level) {
+                NotifyLevel.ALL -> !buf.detached || mention
+                NotifyLevel.MENTIONS -> mention
+                NotifyLevel.MUTED -> false
+            }
             val quiet = buf.detached && !mention   // detached channels only speak up for mentions
             if (!viewing && buf.kind != BufferKind.SERVER && !quiet) {
                 buf.unread++
-                if (mention || dm) buf.mentions++
+                if (attention) buf.mentions++
             }
-            if ((mention || dm) && !viewing && sender != null) {
+            if (attention && !viewing && sender != null) {
                 repo.notify(buf, sender, if (type == MsgType.ACTION) "* $sender $text" else text)
             }
         }
@@ -655,6 +665,21 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
             val b = getBuffer(peer)
             post(b, type, from, text, time, self = isMe(from))
         }
+    }
+
+    // ------------------------------------------------------------------ notification levels
+
+    private fun defaultLevel(kind: BufferKind) = if (kind == BufferKind.QUERY) NotifyLevel.ALL else NotifyLevel.MENTIONS
+
+    fun notifyLevel(b: BufferState): NotifyLevel =
+        config.notifyLevels[b.name.lowercase()]?.let { v -> NotifyLevel.entries.firstOrNull { it.name == v } }
+            ?: defaultLevel(b.kind)
+
+    fun setNotifyLevel(b: BufferState, level: NotifyLevel) {
+        val key = b.name.lowercase()
+        val map = config.notifyLevels.toMutableMap()
+        if (level == defaultLevel(b.kind)) map.remove(key) else map[key] = level.name
+        config = config.copy(notifyLevels = map); repo.updateNetwork(config)
     }
 
     // ------------------------------------------------------------------ detach / reveal

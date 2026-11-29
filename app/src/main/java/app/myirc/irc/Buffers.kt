@@ -30,6 +30,9 @@ data class Member(val nick: String, val prefixes: String = "")
 
 data class ChannelInfo(val name: String, val users: Int, val topic: String)
 
+/** What a buffer may notify you about. */
+enum class NotifyLevel { ALL, MENTIONS, MUTED }
+
 enum class BufferKind { SERVER, CHANNEL, QUERY }
 
 class BufferState(val net: NetworkState, val name: String, val kind: BufferKind) {
