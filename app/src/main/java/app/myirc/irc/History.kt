@@ -13,6 +13,10 @@ interface HistoryStore {
     fun buffers(netId: String): List<String>
     fun delete(netId: String, buffer: String)
     fun deleteNetwork(netId: String)
+
+    /** Searches the full saved history of a buffer, newest first. */
+    fun search(netId: String, buffer: String, query: String, limit: Int = 200): List<ChatMessage> =
+        searchMessages(load(netId, buffer, Int.MAX_VALUE / 2), query, limit)
 }
 
 @Serializable

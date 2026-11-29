@@ -36,7 +36,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Add
@@ -64,6 +66,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -74,6 +77,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -154,6 +158,8 @@ private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit
     var menu by remember { mutableStateOf(false) }
     var showMembers by remember { mutableStateOf(false) }
     var showTopic by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
     var nickMenu by remember { mutableStateOf<String?>(null) }
     var input by remember { mutableStateOf(TextFieldValue(repo.drafts[buffer.key] ?: "")) }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -168,10 +174,12 @@ private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit
                 scrollBehavior = scrollBehavior,
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                 navigationIcon = {
-                    if (openDrawer != null) IconButton(onClick = openDrawer) { Icon(Icons.Default.Menu, "Menu") }
+                    if (searching) IconButton(onClick = { searching = false; query = "" }) { Icon(Icons.Default.Close, "Close search") }
+                    else if (openDrawer != null) IconButton(onClick = openDrawer) { Icon(Icons.Default.Menu, "Menu") }
                 },
                 title = {
-                    Column(Modifier.clickable(enabled = buffer.topic.isNotBlank()) { showTopic = true }) {
+                    if (searching) SearchField(query, { query = it })
+                    else Column(Modifier.clickable(enabled = buffer.topic.isNotBlank()) { showTopic = true }) {
                         Text(
                             if (buffer.kind == BufferKind.SERVER) net.displayName else buffer.name,
                             fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -187,7 +195,8 @@ private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit
                     }
                 },
                 actions = {
-                    if (buffer.kind == BufferKind.CHANNEL) {
+                    if (!searching) IconButton(onClick = { searching = true }) { Icon(Icons.Default.Search, "Search") }
+                    if (buffer.kind == BufferKind.CHANNEL && !searching) {
                         IconButton(onClick = { showMembers = true }) { Icon(Icons.Default.People, "Members") }
                     }
                     Box {
@@ -215,6 +224,10 @@ private fun ChatScreen(repo: IrcRepo, buffer: BufferState, nav: (String) -> Unit
             )
         },
     ) { pad ->
+        if (searching) {
+            SearchResults(buffer, query, Modifier.fillMaxSize().padding(pad).navigationBarsPadding().imePadding())
+            return@Scaffold
+        }
         Column(Modifier.fillMaxSize().padding(pad).navigationBarsPadding().imePadding()) {
             ConnectionBanner(net)
             Box(Modifier.weight(1f)) {
@@ -553,6 +566,65 @@ private fun NickSheet(nick: String, buffer: BufferState, onDismiss: () -> Unit, 
             Action("Copy nickname") { clip.setText(AnnotatedString(nick)) }
             if (buffer.kind == BufferKind.CHANNEL && !isMe) {
                 Action("Kick") { net.runCommand(buffer, "kick $nick", false) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchField(value: String, onChange: (String) -> Unit) {
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    TextField(
+        value, onChange, singleLine = true, placeholder = { Text("Search messages") },
+        modifier = Modifier.fillMaxWidth().androidx_focus(focus),
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+            focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+        ),
+    )
+}
+
+private fun Modifier.androidx_focus(r: androidx.compose.ui.focus.FocusRequester) = this.focusRequester(r)
+
+@Composable
+private fun SearchResults(buffer: BufferState, query: String, modifier: Modifier) {
+    val cs = MaterialTheme.colorScheme
+    val s = buffer.net.repo.settings
+    val results by produceState(emptyList<ChatMessage>(), buffer, query) {
+        value = if (query.isBlank()) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            kotlinx.coroutines.delay(150) // debounce typing
+            val h = buffer.net.repo.history
+            if (buffer.kind == BufferKind.SERVER || h == null) app.myirc.irc.searchMessages(buffer.messages.toList(), query)
+            else h.search(buffer.net.config.id, buffer.name, query)
+        }
+    }
+    val zone = remember { ZoneId.systemDefault() }
+    val fmt = remember(s.use24h) { DateTimeFormatter.ofPattern(if (s.use24h) "MMM d, HH:mm" else "MMM d, h:mm a").withZone(zone) }
+    Box(modifier) {
+        when {
+            query.isBlank() -> Text("Type to search this conversation", Modifier.align(Alignment.Center), color = cs.onSurfaceVariant)
+            results.isEmpty() -> Text("No matches", Modifier.align(Alignment.Center), color = cs.onSurfaceVariant)
+            else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+                items(results, key = { it.id }) { m ->
+                    val plain = stripFormatting(m.text)
+                    val body = remember(m.id, query) {
+                        buildAnnotatedString {
+                            append(plain)
+                            for (r in app.myirc.irc.matchRanges(plain, query))
+                                addStyle(SpanStyle(background = cs.tertiaryContainer, color = cs.onTertiaryContainer, fontWeight = FontWeight.Bold), r.first, r.last + 1)
+                        }
+                    }
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Row {
+                            Text(m.sender ?: "", fontWeight = FontWeight.Bold, color = nickColor(m.sender ?: "", isDark()))
+                            Spacer(Modifier.width(8.dp))
+                            Text(fmt.format(Instant.ofEpochMilli(m.time)), style = MaterialTheme.typography.labelSmall, color = cs.outline,
+                                modifier = Modifier.align(Alignment.Bottom))
+                        }
+                        Text(body, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
             }
         }
     }
