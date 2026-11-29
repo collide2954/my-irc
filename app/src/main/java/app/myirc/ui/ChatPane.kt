@@ -619,6 +619,10 @@ private fun NickSheet(nick: String, buffer: BufferState, onDismiss: () -> Unit, 
             if (!isMe) Action("Send private message") { net.runCommand(buffer, "query $nick", false) }
             Action("Whois") { net.runCommand(buffer, "whois $nick", false) }
             Action("Copy nickname") { clip.setText(AnnotatedString(nick)) }
+            if (!isMe) {
+                if (net.isIgnoredNick(nick)) Action("Stop ignoring") { net.unignore(nick) }
+                else Action("Ignore") { net.ignore(nick) }
+            }
             if (buffer.kind == BufferKind.CHANNEL && !isMe) {
                 Action("Kick") { net.runCommand(buffer, "kick $nick", false) }
             }

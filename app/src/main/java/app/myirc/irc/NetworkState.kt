@@ -623,6 +623,7 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
     }
 
     private fun handleMessage(m: IrcLine, time: Long) {
+        if (!isMe(m.nick) && isIgnored(config.ignored, m.prefix ?: "")) return
         val isNotice = m.command == "NOTICE"
         val target = m.param(0)
         var text = m.last
@@ -665,6 +666,23 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
             val b = getBuffer(peer)
             post(b, type, from, text, time, self = isMe(from))
         }
+    }
+
+    // ------------------------------------------------------------------ ignore list
+
+    fun isIgnoredNick(nick: String) = config.ignored.any { it.equals(nick, true) }
+
+    /** @return false if it was already on the list. */
+    fun ignore(pattern: String): Boolean {
+        if (config.ignored.any { it.equals(pattern, true) }) return false
+        config = config.copy(ignored = config.ignored + pattern); repo.updateNetwork(config)
+        return true
+    }
+
+    fun unignore(pattern: String): Boolean {
+        if (config.ignored.none { it.equals(pattern, true) }) return false
+        config = config.copy(ignored = config.ignored.filterNot { it.equals(pattern, true) }); repo.updateNetwork(config)
+        return true
     }
 
     // ------------------------------------------------------------------ notification levels
@@ -782,6 +800,17 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
                 send(if (reason.isBlank()) "PART $c" else "PART $c :$reason")
             }
             "close" -> closeBuffer(b)
+            "ignore" -> {
+                if (rest.isEmpty()) {
+                    info(b, if (config.ignored.isEmpty()) "Ignore list is empty" else "Ignoring: ${config.ignored.joinToString(", ")}")
+                } else ignore(rest.substringBefore(' ')).let { added ->
+                    info(b, if (added) "Ignoring ${rest.substringBefore(' ')}" else "${rest.substringBefore(' ')} is already ignored")
+                }
+            }
+            "unignore" -> {
+                if (rest.isEmpty()) { error(b, "Usage: /unignore <nick|mask>"); return }
+                info(b, if (unignore(rest.substringBefore(' '))) "No longer ignoring ${rest.substringBefore(' ')}" else "${rest.substringBefore(' ')} was not ignored")
+            }
             "detach", "attach" -> {
                 val t = (if (rest.isNotEmpty()) findBuffer(rest.substringBefore(' ')) else b)?.takeIf { it.kind == BufferKind.CHANNEL }
                     ?: run { error(b, "Usage: /$cmd #channel"); return }
@@ -856,7 +885,7 @@ class NetworkState(val repo: IrcHost, cfg: NetworkConfig) {
             "quit", "disconnect" -> disconnect(rest.ifBlank { null })
             "reconnect" -> { disconnect(); repo.scope.launch { delay(900); connect() } }
             "raw", "quote" -> { if (need()) send(rest) }
-            "help" -> info(b, "Commands: /join /part /close /msg /query /me /nick /topic /whois /away /list /names /mode /op /deop /voice /devoice /kick /ban /invite /ctcp /notice /clear /quit /reconnect /raw. Use //text to send a message that starts with a slash.")
+            "help" -> info(b, "Commands: /join /part /close /ignore /unignore /detach /attach /msg /query /me /nick /topic /whois /away /list /names /mode /op /deop /voice /devoice /kick /ban /invite /ctcp /notice /clear /quit /reconnect /raw. Use //text to send a message that starts with a slash.")
             else -> if (!silentErrors) error(b, "Unknown command: /$cmd — try /help")
         }
     }

@@ -22,6 +22,8 @@ data class NetworkConfig(
     val autoJoin: List<String> = emptyList(),
     /** Channels that stay joined but are hidden in the Detached section. */
     val detached: List<String> = emptyList(),
+    /** Ignored senders: nick globs or nick!user@host mask globs. */
+    val ignored: List<String> = emptyList(),
     /** Per-buffer notification overrides: lower-case buffer name -> NotifyLevel name. */
     val notifyLevels: Map<String, String> = emptyMap(),
     val onConnect: List<String> = emptyList(),

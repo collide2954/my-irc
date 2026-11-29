@@ -431,4 +431,40 @@ class NetworkStateTest {
         net.closeBuffer(c)
         assertTrue(net.config.notifyLevels.isEmpty())
     }
+
+    // ---- ignore ----
+    @Test fun ignoredUserMessagesAreDropped() {
+        net.sendInput(net.server, "/ignore troll")
+        net.feed(":troll!u@h PRIVMSG #x :buy stuff")
+        net.feed(":troll!u@h PRIVMSG me :psst")
+        net.feed(":troll!u@h NOTICE me :hey")
+        assertNull(net.findBuffer("#x")); assertNull(net.findBuffer("troll"))
+        assertTrue(host.notified.isEmpty())
+        assertTrue(net.server.messages.none { it.sender == "troll" })
+    }
+
+    @Test fun ignoreIsPersistedAndListed() {
+        net.sendInput(net.server, "/ignore Troll")
+        assertEquals(listOf("Troll"), host.savedConfigs.last().ignored)
+        net.sendInput(net.server, "/ignore")
+        assertTrue(net.server.messages.last().text.contains("Troll"))
+        net.sendInput(net.server, "/ignore troll")                 // duplicate ignored
+        assertEquals(1, net.config.ignored.size)
+    }
+
+    @Test fun unignoreRestoresMessages() {
+        net.sendInput(net.server, "/ignore troll")
+        net.sendInput(net.server, "/unignore TROLL")
+        assertTrue(net.config.ignored.isEmpty())
+        net.feed(":troll!u@h PRIVMSG #x :hello")
+        assertEquals("hello", net.findBuffer("#x")!!.messages.last().text)
+    }
+
+    @Test fun nonIgnoredUsersUnaffectedAndEventsStillShown() {
+        net.sendInput(net.server, "/ignore troll")
+        net.feed(":bob!u@h PRIVMSG #x :hi")
+        assertEquals("hi", net.findBuffer("#x")!!.messages.last().text)
+        net.feed(":troll!u@h JOIN #x")
+        assertTrue(net.findBuffer("#x")!!.members.containsKey("troll"))
+    }
 }
